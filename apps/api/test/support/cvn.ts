@@ -86,57 +86,72 @@ export const cvn = {
  * solo en el descriptor de datos y en el directorio central (a cero en la cabecera local).
  */
 export function zipSingle(name: string, contents: Buffer): Buffer {
-  const fileName = Buffer.from(name, 'utf8');
-  const compressed = deflateRawSync(contents);
-  const crc = crc32(contents);
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(0x0808, 6);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt16LE(fileName.length, 26);
-  const descriptor = Buffer.alloc(16);
-  descriptor.writeUInt32LE(0x08074b50, 0);
-  descriptor.writeUInt32LE(crc, 4);
-  descriptor.writeUInt32LE(compressed.length, 8);
-  descriptor.writeUInt32LE(contents.length, 12);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(0x0808, 8);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(crc, 16);
-  central.writeUInt32LE(compressed.length, 20);
-  central.writeUInt32LE(contents.length, 24);
-  central.writeUInt16LE(fileName.length, 28);
-  const centralOffset = local.length + fileName.length + compressed.length + descriptor.length;
+  return zipFiles([[name, contents]]);
+}
+
+/** ZIP con estos ficheros, comprimidos con deflate como en {@link zipSingle}. */
+export function zipFiles(files: Array<[name: string, contents: Buffer]>): Buffer {
+  const parts: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, contents] of files) {
+    const fileName = Buffer.from(name, 'utf8');
+    const compressed = deflateRawSync(contents, { level: 9 });
+    const crc = crc32(contents);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0808, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(fileName.length, 26);
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeUInt32LE(compressed.length, 8);
+    descriptor.writeUInt32LE(contents.length, 12);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0808, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(contents.length, 24);
+    central.writeUInt16LE(fileName.length, 28);
+    central.writeUInt32LE(offset, 42);
+    parts.push(local, fileName, compressed, descriptor);
+    centrals.push(central, fileName);
+    offset += local.length + fileName.length + compressed.length + descriptor.length;
+  }
+  const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + fileName.length, 12);
-  end.writeUInt32LE(centralOffset, 16);
-  return Buffer.concat([local, fileName, compressed, descriptor, central, fileName, end]);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, directory, end]);
 }
 
 /**
  * PDF como el que genera el editor de la FECYT: unas páginas de texto y el CVN-XML en la entrada
  * `/CVN-XML` del diccionario `/Info` (un ZIP con `cv.xml`, en base64). Con `attach`, el XML va
- * además como fichero adjunto, por si versiones nuevas del editor lo hacen así.
+ * además como fichero adjunto, por si versiones nuevas del editor lo hacen así. Con `zip`, ese ZIP
+ * va en `/CVN-XML` en lugar del que se hace con el XML.
  */
 export async function makeCvnPdf(
   xml: string | null,
-  { attach = false }: { attach?: boolean } = {},
+  { attach = false, zip }: { attach?: boolean; zip?: Buffer } = {},
 ): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   pdf.addPage().drawText('Curriculum vitae normalizado', { x: 50, y: 750, size: 18, font });
   pdf.setAuthor('FECYT - Editor CVN de FECYT');
-  if (xml !== null && !attach) {
+  const payload = zip ?? (xml !== null && !attach ? zipSingle('cv.xml', Buffer.from(xml)) : null);
+  if (payload) {
     const info = pdf.context.lookup(pdf.context.trailerInfo.Info, PDFDict);
-    const zip = zipSingle('cv.xml', Buffer.from(xml, 'utf8'));
-    info.set(PDFName.of('CVN-XML'), PDFString.of(zip.toString('base64')));
+    info.set(PDFName.of('CVN-XML'), PDFString.of(payload.toString('base64')));
   }
   if (xml !== null && attach) {
     await pdf.attach(Buffer.from(xml, 'utf8'), 'cvn.xml', { mimeType: 'application/xml' });

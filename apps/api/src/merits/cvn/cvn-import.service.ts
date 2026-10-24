@@ -20,7 +20,7 @@ export class CvnImportService {
   async propose(userId: string, file: Uint8Array): Promise<MeritImportDto> {
     let mapped: ReturnType<typeof mapCvnItems>;
     try {
-      mapped = mapCvnItems(parseCvnXml(extractCvnXml(file)));
+      mapped = mapCvnItems(parseCvnXml(await extractCvnXml(file)));
     } catch (error) {
       if (error instanceof CvnImportError) throw new BadRequestException(error.message);
       throw error;
