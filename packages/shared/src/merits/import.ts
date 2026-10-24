@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { meritInputSchema } from './api.js';
 import { getMeritType, type MeritType } from './catalog.js';
 import { type CvSectionCode, cvSectionPath } from './cv-sections.js';
+import { isVisible } from './fields.js';
 
 /** Máximo de méritos en un `POST /merits/bulk`. */
 export const MAX_BULK_MERITS = 300;
@@ -123,6 +124,49 @@ export function proposeMerit(
     year: candidate.year ?? yearOf(sortDateOf(candidate.type, data)),
     details: candidate.details ?? [],
   };
+}
+
+/**
+ * Aplica la respuesta del usuario a un dato que faltaba y vuelve a validar la propuesta: puede
+ * quedar completa (y en su apartado definitivo) o pedir otros campos que dependen de la respuesta.
+ * Los demás datos que faltaban se siguen pidiendo, salvo los que la respuesta oculta.
+ */
+export function answerProposal(
+  proposal: MeritProposal,
+  field: string,
+  value: unknown,
+): MeritProposal {
+  const fieldDefs = getMeritType(proposal.type).fieldDefs;
+  const data = { ...proposal.data, [field]: value };
+  // Lo que ya faltaba se sigue pidiendo, salvo si la respuesta lo oculta.
+  const unknown = proposal.missing.flatMap(({ field: other }) => {
+    const def = fieldDefs[other];
+    return other !== field && (!def || isVisible(def, data)) ? [other] : [];
+  });
+  const answered = proposeMerit(
+    {
+      type: proposal.type,
+      data,
+      unknown,
+      title: proposal.title,
+      year: proposal.year,
+      details: proposal.details,
+    },
+    proposal.key,
+  );
+  return { ...answered, duplicateOf: proposal.duplicateOf };
+}
+
+/**
+ * ¿Es un artículo al que solo le falta saber si la revista está indexada? Se puede responder con
+ * un toque: "No" lo completa (4.c.3.b) y "Sí" deja pendientes el índice y el cuartil (4.c.3.a).
+ */
+export function asksIndexed(proposal: Pick<MeritProposal, 'type' | 'missing'>): boolean {
+  return (
+    proposal.type === 'article' &&
+    proposal.missing.length === 1 &&
+    proposal.missing[0]!.field === 'indexed'
+  );
 }
 
 /** El apartado más interno que contiene a todos (`4.c.3.a` y `4.c.3.b` → `4.c.3`). */

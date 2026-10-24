@@ -1,4 +1,5 @@
 import {
+  asksIndexed,
   CV_SECTION_CODES,
   type CvSectionCode,
   cvSectionHeading,
@@ -34,7 +35,7 @@ import {
   IconUpload,
   IconX,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAddMerits, useImportCvn } from './api';
 import {
@@ -45,6 +46,7 @@ import {
   startPendingImport,
   usePendingImport,
 } from './importSession';
+import { ANSWER_ALL_MIN, answerAll, applyIndexedAnswers, type IndexedAnswers } from './review';
 
 const ACCEPT = {
   'application/pdf': ['.pdf'],
@@ -206,7 +208,14 @@ function ReviewStep({
           .map((proposal) => proposal.key),
       ),
   );
-  const chosen = result.proposals.filter((proposal) => selected.has(proposal.key));
+  const [answers, setAnswers] = useState<IndexedAnswers>({});
+  const proposals = useMemo(
+    () => applyIndexedAnswers(result.proposals, answers),
+    [result.proposals, answers],
+  );
+  const byKey = new Map(proposals.map((proposal) => [proposal.key, proposal]));
+  const asked = result.proposals.filter(asksIndexed);
+  const chosen = proposals.filter((proposal) => selected.has(proposal.key));
   const ready = chosen.filter(isReady);
   const incomplete = chosen.filter((proposal) => !isReady(proposal));
 
@@ -216,6 +225,20 @@ function ReviewStep({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+
+  const select = (keys: string[]) => setSelected((current) => new Set([...current, ...keys]));
+
+  /** Responder es elegirlo: con "No" queda listo para añadir y con "Sí" pasa a completarse. */
+  const answer = (key: string, indexed: boolean) => {
+    setAnswers((current) => ({ ...current, [key]: indexed }));
+    select([key]);
+  };
+
+  const answerEvery = (indexed: boolean) => {
+    const next = answerAll(result.proposals, answers, indexed);
+    setAnswers(next.answers);
+    select(next.select);
+  };
 
   const submit = () => {
     const finish = () => {
@@ -254,15 +277,40 @@ function ReviewStep({
         Hemos encontrado {count(result.proposals.length, 'mérito', 'méritos')} en tu CVN. Marca los
         que quieras añadir.
       </Text>
-      {groupBySection(result.proposals).map(([section, proposals]) => (
+      {asked.length >= ANSWER_ALL_MIN && (
+        <Group gap={6} style={{ rowGap: 2 }}>
+          <Text size="sm" c="dimmed">
+            {asked.length} artículos no dicen si la revista tiene índice. Responder para todos:
+          </Text>
+          <Group gap={4}>
+            <Button variant="subtle" size="compact-sm" onClick={() => answerEvery(false)}>
+              Ninguna está indexada
+            </Button>
+            <Button variant="subtle" size="compact-sm" onClick={() => answerEvery(true)}>
+              Todas indexadas
+            </Button>
+          </Group>
+        </Group>
+      )}
+      {/* Agrupadas por el apartado propuesto: responder no cambia la fila de sitio. */}
+      {groupBySection(result.proposals).map(([section, group]) => (
         <Stack key={section} gap={6}>
           <Title order={5}>{cvSectionHeading(section)}</Title>
-          {proposals.map((proposal) => (
+          {group.map((original) => (
             <ProposalRow
-              key={proposal.key}
-              proposal={proposal}
-              checked={selected.has(proposal.key)}
-              onToggle={() => toggle(proposal.key)}
+              key={original.key}
+              proposal={byKey.get(original.key) ?? original}
+              section={section}
+              checked={selected.has(original.key)}
+              onToggle={() => toggle(original.key)}
+              indexed={
+                asksIndexed(original)
+                  ? {
+                      answer: answers[original.key],
+                      onAnswer: (indexed) => answer(original.key, indexed),
+                    }
+                  : undefined
+              }
             />
           ))}
         </Stack>
@@ -307,48 +355,63 @@ function ReviewStep({
 
 function ProposalRow({
   proposal,
+  section,
   checked,
   onToggle,
+  indexed,
 }: {
   proposal: MeritProposal;
+  /** Apartado bajo el que se muestra la fila. */
+  section: CvSectionCode;
   checked: boolean;
   onToggle: () => void;
+  /** Pregunta de un toque si es un artículo al que solo le falta saber si está indexado. */
+  indexed?: { answer: boolean | undefined; onAnswer: (indexed: boolean) => void };
 }) {
   const [open, setOpen] = useState(false);
   const def = getMeritType(proposal.type);
-  const meta = [proposal.year, def.label].filter(Boolean).join(' · ');
+  const meta = [
+    proposal.year,
+    def.label,
+    proposal.cvSection !== section && cvSectionHeading(proposal.cvSection),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Paper withBorder px="sm" py={6}>
       <Group wrap="nowrap" gap="xs" align="flex-start">
-        <Checkbox
-          checked={checked}
-          onChange={onToggle}
-          style={{ flex: 1, minWidth: 0 }}
-          styles={{ body: { minWidth: 0 }, labelWrapper: { minWidth: 0, flex: 1 } }}
-          label={
-            <Stack gap={2} style={{ minWidth: 0 }}>
-              <Text fw={500} size="sm" truncate="end" title={proposal.title}>
-                {proposal.title}
-              </Text>
-              <Group gap={6}>
-                <Text size="xs" c="dimmed">
-                  {meta}
+        <Group gap="xs" style={{ flex: 1, minWidth: 0, rowGap: 4 }}>
+          <Checkbox
+            checked={checked}
+            onChange={onToggle}
+            style={{ flex: '1 1 18rem', minWidth: 0 }}
+            styles={{ body: { minWidth: 0 }, labelWrapper: { minWidth: 0, flex: 1 } }}
+            label={
+              <Stack gap={2} style={{ minWidth: 0 }}>
+                <Text fw={500} size="sm" truncate="end" title={proposal.title}>
+                  {proposal.title}
                 </Text>
-                {proposal.duplicateOf && (
-                  <Badge size="sm" color="gray" variant="light">
-                    Ya lo tienes
-                  </Badge>
-                )}
-                {proposal.missing.length > 0 && (
-                  <Badge size="sm" color="yellow" variant="light" tt="none">
-                    Falta: {missingText(proposal)}
-                  </Badge>
-                )}
-              </Group>
-            </Stack>
-          }
-        />
+                <Group gap={6}>
+                  <Text size="xs" c="dimmed">
+                    {meta}
+                  </Text>
+                  {proposal.duplicateOf && (
+                    <Badge size="sm" color="gray" variant="light">
+                      Ya lo tienes
+                    </Badge>
+                  )}
+                  {proposal.missing.length > 0 && !asksIndexed(proposal) && (
+                    <Badge size="sm" color="yellow" variant="light" tt="none">
+                      Falta: {missingText(proposal)}
+                    </Badge>
+                  )}
+                </Group>
+              </Stack>
+            }
+          />
+          {indexed && <IndexedQuestion title={proposal.title} {...indexed} />}
+        </Group>
         {proposal.details.length > 0 && (
           <ActionIcon
             variant="subtle"
@@ -371,6 +434,45 @@ function ProposalRow({
         </Stack>
       </Collapse>
     </Paper>
+  );
+}
+
+/** "¿Revista con índice?" con dos botones pequeños; se puede cambiar de respuesta. */
+function IndexedQuestion({
+  title,
+  answer,
+  onAnswer,
+}: {
+  title: string;
+  answer: boolean | undefined;
+  onAnswer: (indexed: boolean) => void;
+}) {
+  const choice = (value: boolean, label: string) => (
+    <Button
+      size="compact-xs"
+      variant={answer === value ? 'filled' : 'default'}
+      aria-pressed={answer === value}
+      onClick={() => onAnswer(value)}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <Group
+      gap={6}
+      wrap="nowrap"
+      role="group"
+      aria-label={`¿Revista con índice (JCR, SJR…)? ${title}`}
+      pl={{ base: 32, xs: 0 }}
+    >
+      <Text size="xs" c="dimmed" aria-hidden>
+        ¿Revista con índice (JCR, SJR…)?
+      </Text>
+      <Button.Group>
+        {choice(true, 'Sí')}
+        {choice(false, 'No')}
+      </Button.Group>
+    </Group>
   );
 }
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  answerProposal,
+  asksIndexed,
   bulkMeritsInputSchema,
   duplicateFinder,
   findDuplicate,
@@ -75,6 +77,85 @@ describe('proposeMerit', () => {
       merits: [{ type: proposal.type, data: proposal.data, notes: null, documentIds: [] }],
     });
     expect(result.success).toBe(true);
+  });
+});
+
+describe('respuesta a lo que falta', () => {
+  const {
+    index: _,
+    quartile: __,
+    category: ___,
+    rank: ____,
+    categoryTotal: _____,
+    ...base
+  } = MERIT_EXAMPLES.article;
+  /** Artículo del CVN sin indicios de calidad: no se sabe si la revista está indexada. */
+  const withoutIndex = () => ({
+    ...proposeMerit(
+      {
+        type: 'article',
+        data: { ...base, indexed: false },
+        unknown: ['indexed'],
+        title: 'Energy-aware',
+        details: ['Revista X'],
+      },
+      'p1',
+    ),
+    duplicateOf: null,
+  });
+
+  it('pregunta solo por los artículos a los que únicamente les falta saber si están indexados', () => {
+    expect(asksIndexed(withoutIndex())).toBe(true);
+    const alsoJournal = proposeMerit(
+      { type: 'article', data: { ...base, journal: null }, unknown: ['indexed'], title: 'X' },
+      'p2',
+    );
+    expect(asksIndexed(alsoJournal)).toBe(false);
+    expect(asksIndexed({ type: 'book', missing: [{ field: 'indexed', label: '' }] })).toBe(false);
+    expect(asksIndexed({ type: 'article', missing: [] })).toBe(false);
+  });
+
+  it('"No": queda completo, sin indexar y en 4.c.3.b', () => {
+    const answered = answerProposal(withoutIndex(), 'indexed', false);
+    expect(answered).toMatchObject({
+      key: 'p1',
+      missing: [],
+      cvSection: '4.c.3.b',
+      title: 'Energy-aware',
+      year: 2024,
+      details: ['Revista X'],
+      duplicateOf: null,
+      data: { indexed: false, index: null, quartile: null, journal: base.journal },
+    });
+  });
+
+  it('"Sí": queda indexado y pide el índice y el cuartil', () => {
+    const answered = answerProposal(withoutIndex(), 'indexed', true);
+    expect(answered.data).toMatchObject({ indexed: true, title: base.title });
+    expect(answered.missing).toEqual([
+      { field: 'index', label: 'Índice' },
+      { field: 'quartile', label: 'Cuartil' },
+    ]);
+    expect(answered.cvSection).toBe('4.c.3');
+    expect(asksIndexed(answered)).toBe(false);
+  });
+
+  it('se puede cambiar de respuesta y conserva el duplicado', () => {
+    const proposal = { ...withoutIndex(), duplicateOf: 'm1' };
+    const back = answerProposal(answerProposal(proposal, 'indexed', true), 'indexed', false);
+    expect(back).toMatchObject({ missing: [], cvSection: '4.c.3.b', duplicateOf: 'm1' });
+  });
+
+  it('sigue pidiendo los demás datos que faltaban', () => {
+    const proposal = {
+      ...proposeMerit(
+        { type: 'article', data: { ...base, journal: null }, unknown: ['indexed'], title: 'X' },
+        'p2',
+      ),
+      duplicateOf: null,
+    };
+    const answered = answerProposal(proposal, 'indexed', false);
+    expect(answered.missing.map((m) => m.field)).toEqual(['journal']);
   });
 });
 
