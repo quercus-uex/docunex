@@ -36,6 +36,9 @@ pnpm lint             # oxlint
 pnpm format           # prettier (format:check to verify)
 pnpm templates:preview  # renders sample PDFs into packages/templates/preview/
 pnpm user:create      # create a user or reset a password
+pnpm feedback:list    # read "¿Algo no funciona?" messages
+pnpm storage:encrypt  # encrypt stored files in place (after enabling/rotating STORAGE_ENCRYPTION_KEY)
+pnpm backup / pnpm restore <dir>   # scripts/backup.sh, scripts/restore.sh (see docs/despliegue.md)
 ```
 
 Single test file / test name (run inside the package):
@@ -79,6 +82,20 @@ imports must use the `.js` extension.
 - `apps/api` — NestJS + TypeORM (snake_case naming strategy) + pg-boss.
   - A global `SessionGuard` requires a JWT session cookie on every route; opt out with `@Public()`. Global
     prefix `/api`. Request bodies are validated with `ZodValidationPipe` using schemas from `shared`.
+    The JWT carries `ver`, checked against `users.session_version` (password change/reset bumps it).
+  - Accounts (`auth/`, `account/`, `mail/`): sign-up limited to `ALLOWED_EMAIL_DOMAINS` with email
+    verification, password reset, optional OIDC SSO (`OIDC_*`), in-memory rate limiting
+    (`RateLimitService`, per process; set `TRUST_PROXY` behind a proxy). Responses never reveal
+    whether an email exists. `MailService` sends via `SMTP_URL`; without it, it logs in development
+    and keeps an `outbox` in tests. `GET /account/export` (zip) and `DELETE /account`: **every new
+    user-owned table needs `ON DELETE CASCADE` and an entry in `AccountService.export`.**
+  - Storage files are encrypted at rest (AES-256-GCM chunks, `storage/encryption.ts`) when
+    `STORAGE_ENCRYPTION_KEY` is set (required in production); plaintext legacy files stay readable.
+    Use only `StorageService`'s API.
+  - `PROCESS_ROLE=all|api|worker`: `api` only enqueues; job processors and startup backfills run only
+    where `jobs.processesJobs` is true. Generation progress crosses processes through Postgres
+    LISTEN/NOTIFY (`PgNotifications`). In production the API also serves `apps/web/dist` with helmet
+    security headers (CSP in `http/security.ts`: keep it in sync with what the web needs).
   - `JobsService` wraps pg-boss (schema `pgboss`, same DB). Queues have no retries: processors catch their own
     errors and record them on the entity status. Workers register in `onApplicationBootstrap` and run in the
     API process.
@@ -89,10 +106,17 @@ imports must use the `.js` extension.
     tesseract.js + bundled Spanish data) → `documents.analysis`, plus `fingerprint` (sha256 of
     `contentFingerprint`) to spot other versions. **DocUNEx suggests, the user accepts**: the DTO exposes
     `suggestion` (`documentSuggestion`, null once `reviewed_at` is set by any `PATCH` or
-    `POST /documents/:id/suggestion/dismiss`), `detected` (NSS/DNI read in the text, checked against the
-    profile by validation) and `newerVersionId` (`newerVersions` over all the user's documents). Nothing is
+    `POST /documents/:id/suggestion/dismiss`), `detected` (NSS/DNI/expiry read in the text, checked
+    against the profile and dates by validation) and `newerVersionId` (`newerVersions` over all the
+    user's documents). Identity documents get `expiresAt` (validation warns when expired or expiring).
+    `combine=true` merges several images/PDFs into one document inside the request. Nothing is
     applied automatically, and contract slots start empty (the web proposes `slotCandidates`). Startup
     backfills authenticity/analysis for older documents.
+  - Merits can be imported from a FECYT CVN (`merits/cvn/`: CVN-XML in the PDF's `/Info /CVN-XML`,
+    codes in `cvn-codes.ts`): `POST /merits/import/cvn` only returns proposals (`proposeMerit` in
+    `shared/src/merits/import.ts`), `POST /merits/bulk` creates the accepted ones.
+  - Small modules: `feedback/` ("¿Algo no funciona?", emailed to `SUPPORT_EMAIL`), `preferences/`
+    (per-user UI preferences such as the dismissed welcome card).
   - Procedures (`procedures/`): one `procedures` table with `kind` and a `data` jsonb validated by the kind's
     schema; documents go in `procedure_documents` by `slot` (`requirements` for PCI; `identity`,
     `work_history`… for contracts); merits only for PCI.
@@ -113,7 +137,8 @@ imports must use the `.js` extension.
   `/api` to the API. The procedure wizard is `src/procedures/ProcedurePage.tsx`; its steps come from
   `src/procedures/kinds.tsx` (kind-specific steps in `pci/` and `contract/`, then the common review and
   submit steps in `steps/`; document slots use the checklist in `checklist/`, which proposes candidates
-  with `slotCandidates` instead of filling slots silently). To add a procedure kind: shared kind + data schema + slots +
+  with `slotCandidates` instead of filling slots silently). The FAQ in `src/help/faq.tsx` describes
+  app behaviour and is shown per wizard step: update it when behaviour changes. To add a procedure kind: shared kind + data schema + slots +
   validation, an API snapshot/assembler branch, and its web steps.
 
 ## Conventions

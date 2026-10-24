@@ -18,9 +18,14 @@ si te proponen para una, la documentación para formalizar el contrato.
   electrónica incrustada (originales electrónicos y copias auténticas). DocUNEx lee cada documento
   (con OCR, sin conexión, si es una foto o un escaneo) y propone su tipo, un nombre y la fecha de
   expedición; nunca los cambia solo: tú aceptas o descartas la propuesta. También avisa de las
-  versiones sustituidas (otra descarga de la vida laboral, un DNI más reciente) y de documentos
-  cuyo DNI o nº de la Seguridad Social no coinciden con los del perfil.
-- **Méritos:** mantiene un catálogo de méritos del CV, cada uno con sus justificantes.
+  versiones sustituidas (otra descarga de la vida laboral, un DNI más reciente), de documentos
+  cuyo DNI o nº de la Seguridad Social no coinciden con los del perfil y de documentos de
+  identidad caducados o a punto de caducar. Varias fotos o páginas (el anverso y el reverso del
+  DNI, el libro de familia) se pueden unir en un solo documento, y en el móvil se pueden hacer las
+  fotos directamente con la cámara.
+- **Méritos:** mantiene un catálogo de méritos del CV, cada uno con sus justificantes. Se pueden
+  importar desde el CVN de la FECYT: DocUNEx propone los méritos que encuentra, marca los que ya
+  tienes y los que les falta algún dato, y tú eliges cuáles añadir.
 - **Puntuación:** clasifica los méritos por los apartados del baremo de PCI (anexo I de la
   normativa de contratación de la UEx, DOE nº 143 de 27/07/2021) y estima la puntuación ponderada
   como un intervalo: lo que suma seguro (idiomas, otros másteres y titulaciones) y el máximo si la
@@ -30,7 +35,8 @@ si te proponen para una, la documentación para formalizar el contrato.
   «Presentar», que genera los ficheros y guía para presentarlos en el registro electrónico
   (rec.redsara.es) con los datos listos para copiar y la anotación del número de registro. Los
   documentos de cada trámite se proponen entre los que ya tienes y los aceptas con un clic. Una vez
-  registrado, el trámite queda bloqueado y se conserva lo presentado.
+  registrado, el trámite queda bloqueado y se conserva lo presentado. El plazo se puede añadir al
+  calendario y una solicitud se puede reutilizar para otra convocatoria.
   - **Solicitud de plaza PCI:** plaza, fecha y textos de RedSara; documentos que exige la
     convocatoria; méritos y su orden, con la puntuación estimada. Genera un único PDF con el
     Anexo III, el CV, la hoja índice, separadores y justificantes numerados (`DOC_nn`). Si pasa
@@ -46,6 +52,12 @@ si te proponen para una, la documentación para formalizar el contrato.
     RedSara: la solicitud con los impresos y las copias (para firmar con AutoFirma), la
     declaración jurada aparte y los documentos electrónicos originales intactos, para que su firma
     siga siendo verificable.
+- **Cuentas:** cualquiera con un correo de la UEx (`@unex.es` o `@alumnos.unex.es`, configurable)
+  puede crear su cuenta y recuperar la contraseña por correo. Opcionalmente, inicio de sesión
+  único con OpenID Connect. Desde «Tu cuenta» se cambia la contraseña, se descargan todos los
+  datos y se elimina la cuenta; el aviso de privacidad está en `/privacidad`.
+- **Ayuda:** preguntas frecuentes en `/ayuda`, ayuda de cada paso del asistente y «¿Algo no
+  funciona?» para escribir al equipo de soporte.
 
 ## Requisitos
 
@@ -62,7 +74,12 @@ pnpm user:create                         # crea tu usuario (pide correo y contra
 pnpm dev                                 # API en :3000 y web en http://localhost:5173
 ```
 
-`pnpm user:create` también sirve para cambiar la contraseña de un usuario existente.
+`pnpm user:create` también sirve para cambiar la contraseña de un usuario existente. En desarrollo,
+sin `SMTP_URL`, los correos de las cuentas (confirmación, recuperación) se escriben en la consola de
+la API con su enlace.
+
+Para instalarlo en un servidor (Docker, procesos `api` y `worker`, cifrado de los ficheros, copias
+de seguridad) consulta [docs/despliegue.md](docs/despliegue.md).
 
 ## Scripts
 
@@ -76,6 +93,10 @@ pnpm dev                                 # API en :3000 y web en http://localhos
 | `pnpm lint` / `pnpm format` | oxlint / Prettier |
 | `pnpm templates:preview` | Genera en `packages/templates/preview/` los PDF de ejemplo de las plantillas |
 | `pnpm db:up` / `pnpm db:down` | Arranca / para PostgreSQL |
+| `pnpm user:create` | Crea un usuario o cambia su contraseña |
+| `pnpm feedback:list` | Lista los mensajes de «¿Algo no funciona?» |
+| `pnpm storage:encrypt` | Cifra los ficheros guardados antes de activar el cifrado (y tras rotar la clave) |
+| `pnpm backup` / `pnpm restore` | Copia de seguridad de la base de datos y los ficheros / restaurarla |
 
 ## Estructura
 
