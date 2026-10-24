@@ -39,6 +39,8 @@ export const theme = createTheme({
   primaryShade: { light: 7, dark: 8 },
   defaultRadius: 'md',
   cursorType: 'pointer',
+  // Sin animaciones para quien las ha desactivado en su sistema.
+  respectReducedMotion: true,
   fontSizes: {
     xs: rem(13),
     sm: rem(15),
@@ -80,6 +82,9 @@ export const theme = createTheme({
     Switch: Switch.extend({ defaultProps: { size: 'md' } }),
     SegmentedControl: SegmentedControl.extend({ defaultProps: { size: 'md' } }),
     Stepper: Stepper.extend({ defaultProps: { size: 'md' } }),
+    // La «×» de los campos que se pueden vaciar no tiene texto: sin esto el lector de pantalla no
+    // sabe qué hace.
+    InputClearButton: { defaultProps: { 'aria-label': 'Vaciar el campo' } },
     Menu: Menu.extend({ styles: { item: { fontSize: 'var(--mantine-font-size-md)' } } }),
     Modal: Modal.extend({
       defaultProps: { size: 'lg' },
