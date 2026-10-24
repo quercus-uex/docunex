@@ -5,12 +5,14 @@ import * as argon2 from 'argon2';
 import { DataSource } from 'typeorm';
 import { createZip, type ZipEntry } from '../common/zip.js';
 import { Document } from '../documents/document.entity.js';
+import { Feedback } from '../feedback/feedback.entity.js';
 import { PackageFile } from '../generation/package-file.entity.js';
 import { Package } from '../generation/package.entity.js';
 import { accountDeletedMail } from '../mail/mail-templates.js';
 import { MailService } from '../mail/mail.service.js';
 import { Merit } from '../merits/merit.entity.js';
 import { Position } from '../positions/position.entity.js';
+import { UserPreferences } from '../preferences/user-preferences.entity.js';
 import { Procedure } from '../procedures/procedure.entity.js';
 import { RegistryEntry } from '../procedures/registry-entry.entity.js';
 import { DegreeVerification } from '../profile/degree-verification.entity.js';
@@ -67,6 +69,8 @@ export class AccountService {
       registryEntries,
       documents,
       packages,
+      feedback,
+      preferences,
     ] = await Promise.all([
       manager.findOneBy(Profile, { userId }),
       manager.find(FamilyMember, byUser),
@@ -77,6 +81,8 @@ export class AccountService {
       manager.find(RegistryEntry, byUser),
       manager.find(Document, byUser),
       manager.find(Package, { ...byUser, relations: { files: true, documents: true } }),
+      manager.find(Feedback, byUser),
+      manager.findOneBy(UserPreferences, { userId }),
     ]);
 
     const names = new UniqueNames();
@@ -146,6 +152,8 @@ export class AccountService {
       plazas: positions,
       tramites: procedures,
       registros: registryEntries,
+      mensajesDeSoporte: feedback,
+      preferencias: preferences,
       expedientes: packages.map((pkg) => ({
         ...pkg,
         files: (pkg.files ?? []).map((file: PackageFile) => ({

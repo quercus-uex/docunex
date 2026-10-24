@@ -1,20 +1,23 @@
 import { FEEDBACK_MAX_PER_HOUR, type feedbackInputSchema } from '@docunex/shared';
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import type { z } from 'zod';
 import type { Env } from '../config/env.js';
+import { feedbackMail } from '../mail/mail-templates.js';
+import { MailService } from '../mail/mail.service.js';
+import { User } from '../users/user.entity.js';
 import { Feedback } from './feedback.entity.js';
 
 type FeedbackInput = z.output<typeof feedbackInputSchema>;
 
 @Injectable()
 export class FeedbackService {
-  private readonly logger = new Logger(FeedbackService.name);
-
   constructor(
     @InjectRepository(Feedback) private readonly feedback: Repository<Feedback>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly mail: MailService,
     private readonly config: ConfigService<Env, true>,
   ) {}
 
@@ -43,12 +46,13 @@ export class FeedbackService {
 
     const supportEmail = this.config.get('SUPPORT_EMAIL', { infer: true });
     if (supportEmail) {
-      // TODO(MailService): avisar por correo a SUPPORT_EMAIL de cada mensaje nuevo (id, ruta,
-      // mensaje y, solo si `contactOk`, el correo del usuario para responderle). Se conectará con el
-      // servicio de correo de las cuentas; mientras tanto se lee con `pnpm feedback:list`.
-      this.logger.log(
-        `Mensaje de soporte ${saved.id} recibido (aviso a ${supportEmail} pendiente)`,
-      );
+      const replyTo = saved.contactOk
+        ? ((await this.users.findOneBy({ id: userId }))?.email ?? null)
+        : null;
+      await this.mail.send({
+        to: supportEmail,
+        ...feedbackMail({ id: saved.id, message: saved.message, route: saved.route, replyTo }),
+      });
     }
   }
 }

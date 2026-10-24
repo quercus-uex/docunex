@@ -17,7 +17,9 @@ describe('bienvenida', () => {
   });
 
   it('pide revisar las propuestas antes que el perfil', () => {
-    const pending = document({ suggestion: { kind: 'identity', name: null, issuedAt: null } });
+    const pending = document({
+      suggestion: { kind: 'identity', name: null, issuedAt: null, expiresAt: null },
+    });
     const steps = welcomeSteps([pending], [], profile);
     expect(steps.map((step) => step.done)).toEqual([true, false, false]);
     expect(steps[1]!.to).toBe('/documentos#revisar');

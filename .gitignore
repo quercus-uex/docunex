@@ -8,3 +8,5 @@ data/
 referencias/
 PLAN.md
 PROPUESTA.md
+# Worktrees de Claude Code
+.claude/worktrees/

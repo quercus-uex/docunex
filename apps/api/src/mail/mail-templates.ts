@@ -98,3 +98,24 @@ export function accountDeletedMail(): Template {
     'Gracias por usar DocUNEx.',
   ]);
 }
+
+/** Aviso al equipo de soporte de un mensaje de "¿Algo no funciona?". */
+export function feedbackMail(feedback: {
+  id: string;
+  message: string;
+  route: string | null;
+  replyTo: string | null;
+}): Template {
+  return compose(
+    `Mensaje de soporte: ${feedback.message.slice(0, 60).replace(/\s+/g, ' ')}`,
+    [
+      feedback.message,
+      `Página: ${feedback.route ?? 'desconocida'}`,
+      feedback.replyTo
+        ? `Se puede responder a ${feedback.replyTo}.`
+        : 'No ha pedido que le escriban; los detalles están en pnpm feedback:list.',
+    ],
+    undefined,
+    `Referencia: ${feedback.id}`,
+  );
+}
