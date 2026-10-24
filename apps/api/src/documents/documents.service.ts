@@ -25,11 +25,42 @@ import {
 } from './document-processor.service.js';
 import { Document } from './document.entity.js';
 import { type DocumentUsage, toDocumentDto } from './document.mapper.js';
-import { detectFileType } from './normalize.js';
+import {
+  type CombinedPart,
+  combineIntoPdf,
+  type DetectedType,
+  detectFileType,
+  DocumentProcessingError,
+} from './normalize.js';
 
 export interface UploadedFile {
   originalname: string;
   buffer: Buffer;
+}
+
+export interface UploadOptions {
+  /** Tipo de los documentos nuevos (desde el hueco de un trámite). */
+  kind?: DocumentKind;
+  /** Une todos los ficheros, en su orden, en un único documento. */
+  combine?: boolean;
+  /** Nombre del documento unido. */
+  name?: string;
+}
+
+const UNSUPPORTED_FORMAT = 'Formato no admitido: sube un PDF o una imagen (JPG, PNG, TIFF o WebP).';
+
+/**
+ * Huella de un documento unido: la de la lista de huellas de sus ficheros, en su orden. Volver a unir
+ * los mismos ficheros en el mismo orden es un duplicado; en otro orden, otro documento.
+ */
+export function combinedSha256(partHashes: readonly string[]): string {
+  return createHash('sha256')
+    .update(`combined:${partHashes.join(',')}`)
+    .digest('hex');
+}
+
+function sha256Of(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
 }
 
 export interface DocumentFile {
@@ -129,12 +160,16 @@ export class DocumentsService {
     };
   }
 
-  /** Guarda cada fichero y encola su normalización. Un fichero rechazado no impide los demás. */
+  /**
+   * Guarda cada fichero y encola su normalización. Un fichero rechazado no impide los demás. Con
+   * `combine`, todos los ficheros forman un único documento (un único resultado).
+   */
   async upload(
     userId: string,
     files: UploadedFile[],
-    kind?: DocumentKind,
+    { kind, combine = false, name }: UploadOptions = {},
   ): Promise<UploadResult[]> {
+    if (combine && files.length > 1) return [await this.uploadCombined(userId, files, kind, name)];
     const results: UploadResult[] = [];
     for (const file of files) {
       results.push(await this.uploadOne(userId, file, kind));
@@ -205,44 +240,118 @@ export class DocumentsService {
   ): Promise<UploadResult> {
     const filename = file.originalname;
     const type = await detectFileType(file.buffer);
-    if (!type) {
-      return {
-        filename,
-        status: 'rejected',
-        error: 'Formato no admitido: sube un PDF o una imagen (JPG, PNG, TIFF o WebP).',
-      };
-    }
+    if (!type) return { filename, status: 'rejected', error: UNSUPPORTED_FORMAT };
+    return this.store(userId, {
+      filename,
+      name: defaultDocumentName(filename),
+      kind,
+      data: file.buffer,
+      type,
+      sha256: sha256Of(file.buffer),
+    });
+  }
 
-    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
-    const existing = await this.documents.findOneBy({ userId, sha256 });
-    if (existing) {
-      // Si se vuelve a subir indicando el tipo (desde el hueco de un trámite) y no lo tenía, se le pone.
-      if (kind && existing.kind === 'other') {
-        existing.kind = kind;
-        await this.documents.update(existing.id, { kind });
+  /**
+   * Une los ficheros en un único PDF y lo guarda como un documento. El original es ese PDF, hecho con
+   * cada fichero normalizado (las imágenes, a unos 200 ppp): los ficheros sueltos no se guardan. Si
+   * alguno no es un PDF o una imagen, o no se puede procesar, no se guarda nada y el error dice cuál.
+   */
+  private async uploadCombined(
+    userId: string,
+    files: UploadedFile[],
+    kind: DocumentKind | undefined,
+    name: string | undefined,
+  ): Promise<UploadResult> {
+    const documentName = name ?? defaultDocumentName(files[0]!.originalname);
+    const filename = `${documentName}.pdf`;
+    const parts: CombinedPart[] = [];
+    for (const file of files) {
+      const type = await detectFileType(file.buffer);
+      if (!type) {
+        return {
+          filename,
+          status: 'rejected',
+          error: `«${file.originalname}»: ${UNSUPPORTED_FORMAT.charAt(0).toLowerCase()}${UNSUPPORTED_FORMAT.slice(1)}`,
+        };
       }
-      return { filename, status: 'duplicate', document: await this.toDto(userId, existing) };
+      parts.push({ data: file.buffer, mime: type.mime, filename: file.originalname });
     }
+    const sha256 = combinedSha256(parts.map((part) => sha256Of(part.data)));
+    const duplicate = await this.duplicate(userId, sha256, filename, kind);
+    if (duplicate) return duplicate;
 
-    const originalKey = `${userId}/originals/${sha256}.${type.extension}`;
-    await this.storage.put(originalKey, file.buffer);
+    let pdf: Uint8Array;
+    try {
+      ({ pdf } = await combineIntoPdf(parts));
+    } catch (error) {
+      if (error instanceof DocumentProcessingError) {
+        return { filename, status: 'rejected', error: error.message };
+      }
+      throw error;
+    }
+    return this.store(userId, {
+      filename,
+      name: documentName,
+      kind,
+      data: pdf,
+      type: { mime: 'application/pdf', extension: 'pdf' },
+      sha256,
+    });
+  }
+
+  /** Si ya hay un documento con esa huella, el resultado de la subida como duplicado. */
+  private async duplicate(
+    userId: string,
+    sha256: string,
+    filename: string,
+    kind: DocumentKind | undefined,
+  ): Promise<UploadResult | null> {
+    const existing = await this.documents.findOneBy({ userId, sha256 });
+    if (!existing) return null;
+    // Si se vuelve a subir indicando el tipo (desde el hueco de un trámite) y no lo tenía, se le pone.
+    if (kind && existing.kind === 'other') {
+      existing.kind = kind;
+      await this.documents.update(existing.id, { kind });
+    }
+    return { filename, status: 'duplicate', document: await this.toDto(userId, existing) };
+  }
+
+  /** Guarda el original, crea el documento y encola su normalización (salvo que sea un duplicado). */
+  private async store(
+    userId: string,
+    file: {
+      filename: string;
+      name: string;
+      kind: DocumentKind | undefined;
+      data: Uint8Array;
+      type: DetectedType;
+      sha256: string;
+    },
+  ): Promise<UploadResult> {
+    const { filename, sha256 } = file;
+    const duplicate = await this.duplicate(userId, sha256, filename, file.kind);
+    if (duplicate) return duplicate;
+
+    const originalKey = `${userId}/originals/${sha256}.${file.type.extension}`;
+    await this.storage.put(originalKey, file.data);
 
     let document: Document;
     try {
       document = await this.documents.save(
         this.documents.create({
           userId,
-          name: defaultDocumentName(filename),
-          kind: kind ?? 'other',
+          name: file.name.slice(0, 255),
+          kind: file.kind ?? 'other',
           originalFilename: filename.slice(0, 255),
-          originalMime: type.mime,
-          originalSize: file.buffer.length,
+          originalMime: file.type.mime,
+          originalSize: file.data.length,
           originalKey,
           sha256,
           pdfKey: null,
           pdfSize: null,
           pageCount: null,
           issuedAt: null,
+          expiresAt: null,
           status: 'processing',
           errorMessage: null,
           analysis: null,

@@ -33,6 +33,18 @@ const CARPETA_CIUDADANA =
 const CARTA_EMPRESA =
   'D. ANTONIO PÉREZ RUIZ, en calidad de Administrador Único de EJEMPLO SOFTWARE S.L. INFORMA: Que D. LUCÍA FERNÁNDEZ GÓMEZ, con DNI nº 12345678Z, está contratado como Programador a jornada completa. El contrato comenzó el 1 de mayo de 2026 y continúa vigente. Y para que conste, firmo la presente En Cáceres a 28 de septiembre de 2026';
 
+// Textos de documentos de identidad tal como salen del OCR (columnas mezcladas, fechas con espacios).
+const DNI_ANVERSO =
+  'ESPAÑA DOCUMENTO NACIONAL DE IDENTIDAD APELLIDOS FERNÁNDEZ GÓMEZ NOMBRE LUCÍA SEXO NACIONALIDAD FECHA DE NACIMIENTO F ESP 09 10 2004 IDESP BAA000589 VALIDEZ 12 05 2031 DNI 12345678Z';
+// Rótulos en una fila y fechas en la siguiente: tras "VALIDEZ" viene antes el nacimiento.
+const DNI_COLUMNAS =
+  'DOCUMENTO NACIONAL DE IDENTIDAD SEXO NACIONALIDAD FECHA DE NACIMIENTO NUM SOPORT VALIDEZ F ESP 09 10 2004 BAA000589 12.05.2031';
+// Reverso: zona de lectura mecánica con sus dígitos de control (nacimiento 041009, caducidad 310512).
+const DNI_REVERSO =
+  'LUGAR DE NACIMIENTO CÁCERES HIJA DE ANTONIO / MARÍA IDESPBAA000589512345678Z<<<<<< 041009 2F3105124ESP<<<<<<<<<<<6 FERNANDEZ<GOMEZ<<LUCIA<<<<<<<<';
+const PASAPORTE =
+  'PASAPORTE PASSPORT ESPAÑA Apellidos / Surname FERNÁNDEZ GÓMEZ Nombre / Given names LUCÍA Fecha de nacimiento / Date of birth 09 OCT/OCT 2004 Fecha de expedición / Date of issue 03 MAR/MAR 2021 Fecha de caducidad / Date of expiry 03 MAR/MAR 2031';
+
 function analyze(pageTexts: string[], filename = 'documento.pdf'): DocumentAnalysis {
   return analyzeDocument({ filename, pageTexts, today: TODAY });
 }
@@ -178,6 +190,55 @@ describe('analyzeDocument', () => {
   });
 });
 
+describe('analyzeDocument: caducidad', () => {
+  it('lee la validez del DNI sin confundirla con el nacimiento', () => {
+    expect(analyze([DNI_ANVERSO])).toMatchObject({ kind: 'identity', expiresAt: '2031-05-12' });
+    expect(analyze([DNI_COLUMNAS]).expiresAt).toBe('2031-05-12');
+    expect(analyze(['DNI 4.0 VÁLIDO HASTA 12/05/2031']).expiresAt).toBe('2031-05-12');
+    expect(analyze(['Válido hasta: 12-05-2031']).expiresAt).toBe('2031-05-12');
+  });
+
+  it('lee la caducidad de la zona de lectura mecánica y comprueba sus dígitos de control', () => {
+    expect(analyze([DNI_REVERSO]).expiresAt).toBe('2031-05-12');
+    // Anverso y reverso en un mismo documento: manda la zona de lectura mecánica.
+    expect(analyze([DNI_COLUMNAS, DNI_REVERSO]).expiresAt).toBe('2031-05-12');
+    // Un dígito de control erróneo (lectura dudosa) no vale.
+    expect(analyze(['0410092F3105125ESP<<<<<']).expiresAt).toBeNull();
+    // Pasaporte: tras la caducidad va el nº personal, no la nacionalidad.
+    expect(
+      analyze(['P<ESPFERNANDEZ<GOMEZ<<LUCIA ABC1234560ESP0410092F310512412345678Z<<<<']).expiresAt,
+    ).toBe('2031-05-12');
+  });
+
+  it('el DNI permanente no caduca', () => {
+    expect(analyze(['DOCUMENTO NACIONAL DE IDENTIDAD VALIDEZ PERMANENTE']).expiresAt).toBeNull();
+    expect(analyze(['VÁLIDO HASTA: PERMANENTE']).expiresAt).toBeNull();
+    // En la zona de lectura mecánica, el permanente lleva 31/12/2099.
+    expect(analyze(['IDESPBAA000589<<<<<< 4410090F9912315ESP<<<<']).expiresAt).toBeNull();
+  });
+
+  it('lee la caducidad del pasaporte y del TIE', () => {
+    expect(analyze([PASAPORTE])).toMatchObject({ kind: 'passport', expiresAt: '2031-03-03' });
+    expect(
+      analyze([
+        'TARJETA DE IDENTIDAD DE EXTRANJERO RESIDENCIA TEMPORAL Y TRABAJO VALIDEZ 30-11-2027',
+      ]),
+    ).toMatchObject({ kind: 'residence_permit', expiresAt: '2027-11-30' });
+  });
+
+  it('no toma por caducidad la expedición ni el nacimiento sin rótulo', () => {
+    expect(
+      analyze(['FECHA DE NACIMIENTO 12 05 1990. Fecha de expedición: 12/05/2021']),
+    ).toMatchObject({ expiresAt: null, issuedAt: '2021-05-12' });
+    expect(analyze(['Fecha de expedición: 12/05/2021. Válido hasta el 12/05/2031'])).toMatchObject({
+      issuedAt: '2021-05-12',
+      expiresAt: '2031-05-12',
+    });
+    // Una validez sin fecha detrás (la de un certificado) no es una caducidad.
+    expect(analyze(['Este certificado tiene una validez de tres meses.']).expiresAt).toBeNull();
+  });
+});
+
 describe('contentFingerprint', () => {
   it('coincide entre dos descargas del mismo documento', () => {
     const other = VIDA_LABORAL.replaceAll('29/09/2026', '15/10/2026')
@@ -219,6 +280,7 @@ describe('documentSuggestion', () => {
       kind: 'work_history',
       name: 'Informe de vida laboral (29/09/2026)',
       issuedAt: '2026-09-29',
+      expiresAt: null,
     });
   });
 
@@ -238,10 +300,32 @@ describe('documentSuggestion', () => {
       kind: null,
       name: null,
       issuedAt: '2026-09-29',
+      expiresAt: null,
     });
     expect(
       documentSuggestion({ ...named, kind: 'contract' }, { ...analysis, kind: 'contract' }),
     ).toBeNull();
+  });
+
+  it('propone la caducidad de los documentos de identidad que no la tienen', () => {
+    const dni = analyze([DNI_ANVERSO]);
+    const identity = { ...document, kind: 'identity' as const, name: 'Mi DNI' };
+    expect(documentSuggestion(identity, dni)).toEqual({
+      kind: null,
+      name: null,
+      issuedAt: null,
+      expiresAt: '2031-05-12',
+    });
+    // También si se propone que sea un DNI.
+    expect(documentSuggestion({ ...document, kind: 'other' }, dni)?.expiresAt).toBe('2031-05-12');
+    // No si ya la tiene o no es un documento que caduque.
+    expect(documentSuggestion({ ...identity, expiresAt: '2031-05-12' }, dni)).toBeNull();
+    expect(
+      documentSuggestion({ ...document, kind: 'degree', name: 'Título' }, { ...dni, kind: null }),
+    ).toBeNull();
+    // Un análisis anterior a la caducidad no la tiene.
+    const { expiresAt: _expiresAt, ...old } = dni;
+    expect(documentSuggestion(identity, old)).toBeNull();
   });
 
   it('pide más seguridad para cambiar un tipo concreto y no lo cambia por el genérico', () => {
@@ -251,7 +335,7 @@ describe('documentSuggestion', () => {
         { ...document, kind: 'other', name: 'DNI', originalFilename: 'DNI.pdf' },
         fromFilename,
       ),
-    ).toEqual({ kind: 'identity', name: null, issuedAt: null });
+    ).toEqual({ kind: 'identity', name: null, issuedAt: null, expiresAt: null });
     expect(
       documentSuggestion(
         { ...document, kind: 'passport', name: 'DNI', originalFilename: 'DNI.pdf' },

@@ -1,5 +1,10 @@
 import { isValidDni, normalizeDni } from './dni.js';
-import { type DocumentKind, type DocumentSuggestion, SINGLE_VERSION_KINDS } from './documents.js';
+import {
+  type DocumentKind,
+  type DocumentSuggestion,
+  EXPIRING_KINDS,
+  SINGLE_VERSION_KINDS,
+} from './documents.js';
 import { isValidSocialSecurityNumber, normalizeSocialSecurityNumber } from './social-security.js';
 
 /**
@@ -15,6 +20,11 @@ export interface DocumentAnalysis {
   name: string | null;
   /** Fecha de expedición o de firma (ISO), o `null` si no se encuentra con seguridad. */
   issuedAt: string | null;
+  /**
+   * Fecha de caducidad (ISO) de un documento de identidad o de residencia, o `null` si no se
+   * encuentra o es permanente. Los análisis anteriores a este campo no lo tienen.
+   */
+  expiresAt?: string | null;
   /** Nº de afiliación a la Seguridad Social válido encontrado en el texto, sin separadores. */
   socialSecurityNumber: string | null;
   /** DNI o NIE válido encontrado en el texto, normalizado. */
@@ -298,6 +308,125 @@ function findIssueDate(text: string, today: string | undefined): string | null {
   return null;
 }
 
+/** Valor de un carácter de la zona de lectura mecánica (MRZ) para el dígito de control. */
+function mrzValue(char: string): number {
+  if (char >= '0' && char <= '9') return Number(char);
+  if (char >= 'A' && char <= 'Z') return char.charCodeAt(0) - 55;
+  return 0;
+}
+
+/** Dígito de control de la MRZ (ICAO 9303): pesos 7, 3, 1. */
+function mrzCheckDigit(field: string): number {
+  let total = 0;
+  for (const [index, char] of [...field].entries()) {
+    total += mrzValue(char) * ([7, 3, 1] as const)[index % 3]!;
+  }
+  return total % 10;
+}
+
+/** Caducidades a partir de este año son de un documento permanente (el DNI de los mayores de 70). */
+const PERMANENT_FROM_YEAR = 2090;
+
+/**
+ * Caducidad que figura en la zona de lectura mecánica (las líneas con `<<<` del reverso del DNI, del
+ * TIE, del pasaporte o del visado): nacimiento, sexo y caducidad seguidos, cada fecha con su dígito
+ * de control. `undefined` si no hay ninguna válida; `null` si es permanente.
+ */
+function findMrzExpiry(original: string): string | null | undefined {
+  const compact = original.toUpperCase().replace(/\s+/g, '');
+  // Con una búsqueda anticipada, las coincidencias pueden solaparse: una serie de cifras anterior no
+  // tapa la buena.
+  for (const match of compact.matchAll(/(?=(\d{6})(\d)[MFX<](\d{6})(\d))/g)) {
+    const [, birth, birthCheck, expiry, expiryCheck] = match;
+    if (
+      mrzCheckDigit(birth!) !== Number(birthCheck) ||
+      mrzCheckDigit(expiry!) !== Number(expiryCheck)
+    ) {
+      continue;
+    }
+    const [year, month, day] = [0, 2, 4].map((start) => Number(expiry!.slice(start, start + 2)));
+    if (2000 + year! >= PERMANENT_FROM_YEAR) return null;
+    const date = isoDate(day!, month!, 2000 + year!);
+    if (date) return date;
+  }
+  return undefined;
+}
+
+/** Rótulos de la fecha de caducidad en los documentos de identidad, residencia y viaje. */
+const EXPIRY_LABEL =
+  /\b(?:valid[oa]s? hasta|validez|fecha de caducidad|caducidad|fecha de vencimiento|date of expiry|expiry date|expiration date|date d.expiration|valid until|vigen(?:te|cia) hasta)\b/g;
+
+/** Meses abreviados en español e inglés (pasaportes: "12 MAY/MAYO 2031"). */
+const MONTH_ABBREVIATIONS: Record<string, number> = {
+  ene: 1,
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  abr: 4,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  ago: 8,
+  aug: 8,
+  sep: 9,
+  set: 9,
+  oct: 10,
+  nov: 11,
+  dic: 12,
+  dec: 12,
+};
+
+/** Fechas de un trozo de texto plegado, con el ruido típico del OCR (`12 05 2031`, `12.05.2031`). */
+function datesIn(text: string): string[] {
+  const dates: string[] = [];
+  for (const match of text.matchAll(
+    /(?<!\d)(\d{1,2})[ ./-]{1,3}(\d{1,2})[ ./-]{1,3}(\d{4})(?!\d)/g,
+  )) {
+    const date = isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    if (date) dates.push(date);
+  }
+  for (const match of text.matchAll(
+    new RegExp(`(?<!\\d)(\\d{1,2})\\s+(?:de\\s+)?${MONTH}\\s+(?:de\\s+)?(\\d{4})\\b`, 'g'),
+  )) {
+    const date = isoDate(Number(match[1]), monthNumber(match[2]!), Number(match[3]));
+    if (date) dates.push(date);
+  }
+  for (const match of text.matchAll(
+    /(?<!\d)(\d{1,2})\s+([a-z]{3})[a-z]*(?:\s*\/\s*[a-z]+)?\s+(\d{4})(?!\d)/g,
+  )) {
+    const month = MONTH_ABBREVIATIONS[match[2]!];
+    const date = month ? isoDate(Number(match[1]), month, Number(match[3])) : null;
+    if (date) dates.push(date);
+  }
+  return dates;
+}
+
+/** Texto que se mira tras el rótulo: en algunas tarjetas las fechas van en columnas, más adelante. */
+const EXPIRY_WINDOW = 120;
+
+/**
+ * Fecha de caducidad de un documento de identidad o de residencia: la de la zona de lectura mecánica
+ * si la hay (lleva dígitos de control) o, si no, la que sigue al rótulo ("VÁLIDO HASTA", "VALIDEZ",
+ * "Fecha de caducidad / Date of expiry"). Si tras el rótulo hay varias fechas (las tarjetas con los
+ * rótulos en una fila y las fechas en la siguiente), la caducidad es la más tardía: va después del
+ * nacimiento y de la expedición. "PERMANENTE" o una caducidad de 2090 en adelante: `null`.
+ */
+function findExpiryDate(text: string, original: string): string | null {
+  const mrz = findMrzExpiry(original);
+  if (mrz !== undefined) return mrz;
+  const candidates: string[] = [];
+  for (const label of text.matchAll(EXPIRY_LABEL)) {
+    const start = label.index + label[0].length;
+    const window = text.slice(start, start + EXPIRY_WINDOW);
+    // "VALIDEZ PERMANENTE", "Válido hasta: PERMANENTE".
+    if (/^[^\d]{0,30}\bpermanente\b/.test(window)) return null;
+    candidates.push(...datesIn(window));
+  }
+  const latest = candidates.sort().at(-1) ?? null;
+  return latest && Number(latest.slice(0, 4)) < PERMANENT_FROM_YEAR ? latest : null;
+}
+
 const SSN_CONTEXT = /afiliacion|seguridad social|\bnaf\b|\bnuss\b|\bn\.?\s?s\.?\s?s\b/;
 
 /** Primer nº de la Seguridad Social válido con una referencia a la afiliación poco antes. */
@@ -531,6 +660,7 @@ export function analyzeDocument({
     confidence,
     name: suggestedName(kind, text, original, issuedAt),
     issuedAt,
+    expiresAt: findExpiryDate(text, original),
     socialSecurityNumber: findSocialSecurityNumber(text),
     idNumber: findIdNumber(original),
   };
@@ -563,11 +693,18 @@ export function contentFingerprint(pageTexts: readonly string[]): string | null 
 
 /**
  * Lo que se propone cambiar en un documento según su análisis: el tipo, si es otro y hay seguridad
- * (más si el usuario ya eligió uno concreto); el nombre, si sigue siendo el del fichero; y la fecha,
- * si no tiene. `null` si no hay nada que proponer.
+ * (más si el usuario ya eligió uno concreto); el nombre, si sigue siendo el del fichero; la fecha,
+ * si no tiene; y la caducidad, si es (o se propone que sea) un documento de identidad o de residencia
+ * sin ella. `null` si no hay nada que proponer.
  */
 export function documentSuggestion(
-  document: { kind: DocumentKind; name: string; issuedAt: string | null; originalFilename: string },
+  document: {
+    kind: DocumentKind;
+    name: string;
+    issuedAt: string | null;
+    expiresAt?: string | null;
+    originalFilename: string;
+  },
   analysis: DocumentAnalysis | null,
 ): DocumentSuggestion | null {
   if (!analysis) return null;
@@ -589,10 +726,17 @@ export function documentSuggestion(
       ? analysis.name
       : null;
   const issuedAt = !document.issuedAt && analysis.issuedAt ? analysis.issuedAt : null;
+  const expiresAt =
+    !document.expiresAt && analysis.expiresAt && EXPIRING_KINDS.includes(kind ?? document.kind)
+      ? analysis.expiresAt
+      : null;
   // La fecha sola solo merece una propuesta en los documentos de los que vale la versión más
   // reciente (la vida laboral actualizada…); en el resto se propone junto con el tipo o el nombre.
-  if (!kind && !name && !(issuedAt && SINGLE_VERSION_KINDS.includes(document.kind))) return null;
-  return { kind, name, issuedAt };
+  // La caducidad sí: es lo que más se revisa de un documento de identidad.
+  if (!kind && !name && !expiresAt && !(issuedAt && SINGLE_VERSION_KINDS.includes(document.kind))) {
+    return null;
+  }
+  return { kind, name, issuedAt, expiresAt };
 }
 
 export interface VersionedDocument {

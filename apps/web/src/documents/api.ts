@@ -65,12 +65,23 @@ export function useDocumentUsages(id: string, enabled: boolean) {
   });
 }
 
+export interface UploadInput {
+  files: File[];
+  kind?: DocumentKind;
+  /** Une todos los ficheros, en su orden, en un único documento. */
+  combine?: boolean;
+  /** Nombre del documento unido. */
+  name?: string;
+}
+
 export function useUploadDocuments() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ files, kind }: { files: File[]; kind?: DocumentKind }) => {
+    mutationFn: ({ files, kind, combine, name }: UploadInput) => {
       const body = new FormData();
       if (kind) body.append('kind', kind);
+      if (combine) body.append('combine', 'true');
+      if (combine && name) body.append('name', name);
       for (const file of files) body.append('files', file);
       return api<UploadResult[]>('/documents', { method: 'POST', body });
     },
@@ -89,7 +100,7 @@ export function useUpdateDocument() {
 
 /** Cambios que propone una sugerencia respecto a los datos actuales del documento. */
 export function suggestedChanges(
-  document: Pick<DocumentDto, 'name' | 'kind' | 'issuedAt'> & {
+  document: Pick<DocumentDto, 'name' | 'kind' | 'issuedAt' | 'expiresAt'> & {
     suggestion: DocumentSuggestion | null;
   },
 ): UpdateDocumentInput {
@@ -100,6 +111,9 @@ export function suggestedChanges(
   if (suggestion.name !== null && suggestion.name !== document.name) changes.name = suggestion.name;
   if (suggestion.issuedAt !== null && suggestion.issuedAt !== document.issuedAt) {
     changes.issuedAt = suggestion.issuedAt;
+  }
+  if (suggestion.expiresAt && suggestion.expiresAt !== document.expiresAt) {
+    changes.expiresAt = suggestion.expiresAt;
   }
   return changes;
 }

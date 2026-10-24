@@ -15,7 +15,8 @@ const document: SnapshotDocument = {
   originalSize: 1000,
   authenticity: 'none',
   issuedAt: null,
-  detected: { socialSecurityNumber: null, idNumber: null },
+  expiresAt: null,
+  detected: { socialSecurityNumber: null, idNumber: null, expiresAt: null },
 };
 
 const member = {
@@ -72,7 +73,7 @@ describe('isOutdated', () => {
           {
             ...document,
             authenticity: 'code',
-            detected: { socialSecurityNumber: null, idNumber: '12345678Z' },
+            detected: { socialSecurityNumber: null, idNumber: '12345678Z', expiresAt: null },
           },
         ],
       },

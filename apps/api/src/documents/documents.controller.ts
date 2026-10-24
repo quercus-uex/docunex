@@ -64,7 +64,7 @@ export class DocumentsController {
     body: z.output<typeof uploadDocumentsBodySchema>,
   ): Promise<UploadResult[]> {
     if (!files?.length) throw new BadRequestException('No se ha enviado ningún fichero');
-    return this.documents.upload(user.id, files, body.kind);
+    return this.documents.upload(user.id, files, body);
   }
 
   @Get(':id')

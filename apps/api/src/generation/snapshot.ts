@@ -29,7 +29,9 @@ export interface SnapshotDocument {
   originalSize: number;
   authenticity: DocumentAuthenticity | null;
   issuedAt: string | null;
-  /** Nº de la Seguridad Social y DNI/NIE leídos en su texto. */
+  /** Caducidad confirmada (documentos de identidad y de residencia). */
+  expiresAt: string | null;
+  /** Nº de la Seguridad Social, DNI/NIE y caducidad leídos en su texto. */
   detected: DocumentDetected;
 }
 
@@ -98,16 +100,19 @@ export function toValidationDocument(document: SnapshotDocument): ValidationDocu
     originalSize: document.originalSize,
     authenticity: document.authenticity,
     issuedAt: document.issuedAt,
-    detected: document.detected,
+    // Las instantáneas anteriores a la caducidad no la tienen.
+    expiresAt: document.expiresAt ?? null,
+    detected: { ...document.detected, expiresAt: document.detected.expiresAt ?? null },
   };
 }
 
-export function toPciValidationInput(snapshot: PciSnapshot): PciValidationInput {
+export function toPciValidationInput(snapshot: PciSnapshot, todayIso?: string): PciValidationInput {
   return {
     profile: snapshot.profile,
     idDocument: snapshot.idDocument && toValidationDocument(snapshot.idDocument),
     position: snapshot.position,
     date: snapshot.date,
+    today: todayIso,
     requirementDocuments: snapshot.requirementDocuments.map(toValidationDocument),
     merits: snapshot.merits.map((merit) => ({
       ...merit,
@@ -120,7 +125,7 @@ export function toPciValidationInput(snapshot: PciSnapshot): PciValidationInput 
  * Datos de los documentos que solo sirven para las reglas, no para lo que se genera: cambian sin
  * que cambie el expediente (al analizar de nuevo un documento, por ejemplo).
  */
-const VALIDATION_ONLY_KEYS = new Set(['authenticity', 'detected', 'issuedAt']);
+const VALIDATION_ONLY_KEYS = new Set(['authenticity', 'detected', 'issuedAt', 'expiresAt']);
 
 /** Lo que interviene en los ficheros generados, tal como se guarda (JSON). */
 function generatedContent(snapshot: unknown): unknown {
@@ -157,7 +162,7 @@ export function today(): string {
 export function validateSnapshot(snapshot: GenerationSnapshot): ValidationResult {
   switch (snapshot.kind) {
     case 'pci_application':
-      return validatePciApplication(toPciValidationInput(snapshot));
+      return validatePciApplication(toPciValidationInput(snapshot, today()));
     case 'contract_formalization':
       return validateContractFormalization({
         profile: snapshot.profile,

@@ -15,6 +15,7 @@ import {
 } from '../social-security.js';
 import {
   DOCUMENT_STATUS_MESSAGES,
+  expiryWarning,
   idMismatchWarning,
   type ValidationDocument,
   type ValidationIssue,
@@ -135,6 +136,8 @@ function documentDataWarnings(
     const mismatch = idMismatchWarning(document, input.profile.dni);
     if (mismatch) warnings.push(mismatch);
   }
+  const expiry = expiryWarning(document, input, slot);
+  if (expiry) warnings.push(expiry);
   return warnings;
 }
 

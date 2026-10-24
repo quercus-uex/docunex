@@ -18,10 +18,11 @@ import {
 } from '@mantine/core';
 import { IconArrowDown, IconArrowUp, IconEdit, IconUpload, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
-import { documentFileUrl, useDocuments, useUploadDocuments } from '../documents/api';
+import { documentFileUrl, useDocuments } from '../documents/api';
+import { CameraCaptureButton } from '../documents/CameraCaptureButton';
 import { DocumentEditModal } from '../documents/DocumentEditModal';
 import { DocumentStatusBadge } from '../documents/DocumentStatusBadge';
-import { notifyUploadResults } from '../documents/uploadNotifications';
+import { useDocumentUpload } from '../documents/useDocumentUpload';
 
 const ACCEPT = Object.keys(ACCEPTED_UPLOAD_TYPES).join(',');
 
@@ -43,7 +44,6 @@ export function MeritDocumentsField({
   emptyText?: string;
 }) {
   const { data: documents = [] } = useDocuments();
-  const upload = useUploadDocuments();
   const [editing, setEditing] = useState<DocumentDto | null>(null);
   const byId = new Map(documents.map((document) => [document.id, document]));
   const full = value.length >= MAX_MERIT_DOCUMENTS;
@@ -68,20 +68,7 @@ export function MeritDocumentsField({
     onChange(next);
   };
 
-  const uploadFiles = (files: File[]) => {
-    if (files.length === 0) return;
-    upload.mutate(
-      { files, kind: uploadKind },
-      {
-        onSuccess: (results) => {
-          notifyUploadResults(results);
-          add(
-            results.flatMap((result) => (result.status === 'rejected' ? [] : [result.document.id])),
-          );
-        },
-      },
-    );
-  };
+  const upload = useDocumentUpload({ kind: uploadKind, onUploaded: add });
 
   return (
     <Stack gap="xs">
@@ -177,7 +164,7 @@ export function MeritDocumentsField({
             disabled={full}
             style={{ flex: 1 }}
           />
-          <FileButton onChange={uploadFiles} accept={ACCEPT} multiple disabled={full}>
+          <FileButton onChange={upload.start} accept={ACCEPT} multiple disabled={full}>
             {(props) => (
               <Button
                 {...props}
@@ -190,8 +177,15 @@ export function MeritDocumentsField({
               </Button>
             )}
           </FileButton>
+          <CameraCaptureButton
+            kind={uploadKind}
+            loading={upload.isPending}
+            disabled={full}
+            onSubmit={(files, name) => upload.send({ files, combine: true, name })}
+          />
         </Group>
       )}
+      {upload.modal}
       <DocumentEditModal document={editing} onClose={() => setEditing(null)} />
     </Stack>
   );

@@ -3,7 +3,14 @@ import { PDFDocument } from 'pdf-lib';
 import type TestAgent from 'supertest/lib/agent.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, loginAs, type TestApp, waitFor } from './support/app.js';
-import { encryptPdf, makeJpeg, makePdf, makeTextImage, makeTextPdf } from './support/fixtures.js';
+import {
+  encryptPdf,
+  makeJpeg,
+  makePdf,
+  makePng,
+  makeTextImage,
+  makeTextPdf,
+} from './support/fixtures.js';
 
 type Agent = TestAgent;
 
@@ -274,6 +281,159 @@ describe('Documentos (e2e)', () => {
     // Si ya tenía un tipo, se respeta.
     const third = await uploadOne(agent, data, 'escaneo-libro.pdf', 'identity');
     expect(third).toMatchObject({ status: 'duplicate', document: { kind: 'family_book' } });
+  });
+
+  it('lee la caducidad del DNI y la propone hasta que se confirma', async () => {
+    const result = await uploadOne(
+      agent,
+      await makeTextPdf(
+        'ESPAÑA DOCUMENTO NACIONAL DE IDENTIDAD APELLIDOS LÓPEZ GARCÍA NOMBRE ANA SEXO F NACIONALIDAD ESP FECHA DE NACIMIENTO 09 10 1990 VALIDEZ 12 05 2031 DNI 12345678Z',
+      ),
+      'dni-ana.pdf',
+      'identity',
+    );
+    if (result.status !== 'created') throw new Error();
+    const document = await waitProcessed(agent, result.document.id);
+    expect(document).toMatchObject({
+      kind: 'identity',
+      expiresAt: null,
+      suggestion: { expiresAt: '2031-05-12' },
+      detected: { idNumber: '12345678Z', expiresAt: '2031-05-12' },
+    });
+
+    const { body } = await agent
+      .patch(`/api/documents/${document.id}`)
+      .send({ expiresAt: '2031-05-12' })
+      .expect(200);
+    expect(body).toMatchObject({
+      expiresAt: '2031-05-12',
+      suggestion: null,
+      detected: { expiresAt: null },
+    });
+    await agent
+      .patch(`/api/documents/${document.id}`)
+      .send({ expiresAt: '12/05/2031' })
+      .expect(400);
+  });
+
+  describe('unir varios ficheros en un documento', () => {
+    it('une dos imágenes (anverso y reverso) en un documento de dos páginas', async () => {
+      const front = await makeJpeg(856, 540);
+      const back = await makePng(860, 544);
+      const send = (first: [Buffer, string], second: [Buffer, string]) =>
+        agent
+          .post('/api/documents')
+          .field('combine', 'true')
+          .field('kind', 'identity')
+          .attach('files', ...first)
+          .attach('files', ...second)
+          .expect(201);
+
+      const { body } = await send([front, 'DNI anverso.jpg'], [back, 'DNI reverso.png']);
+      const results = body as UploadResult[];
+      expect(results).toHaveLength(1);
+      const [result] = results;
+      if (result?.status !== 'created') throw new Error(JSON.stringify(result));
+      expect(result.filename).toBe('DNI anverso.pdf');
+      expect(result.document).toMatchObject({
+        name: 'DNI anverso',
+        kind: 'identity',
+        originalFilename: 'DNI anverso.pdf',
+        originalMime: 'application/pdf',
+      });
+      const document = await waitProcessed(agent, result.document.id);
+      expect(document).toMatchObject({ status: 'ready', pageCount: 2 });
+
+      // Los mismos ficheros en el mismo orden son un duplicado; en otro orden, otro documento.
+      const again = (await send([front, 'a.jpg'], [back, 'b.png'])).body as UploadResult[];
+      expect(again).toMatchObject([{ status: 'duplicate', document: { id: document.id } }]);
+      const reversed = (await send([back, 'b.png'], [front, 'a.jpg'])).body as UploadResult[];
+      expect(reversed).toMatchObject([{ status: 'created' }]);
+    });
+
+    it('une una imagen y un PDF, en su orden y con el nombre indicado', async () => {
+      const { body } = await agent
+        .post('/api/documents')
+        .field('combine', 'true')
+        .field('name', 'Libro de familia')
+        .attach('files', await makeJpeg(1240, 1754), 'IMG_0001.jpg')
+        .attach('files', await makePdf(3, 'Libro'), 'paginas.pdf')
+        .expect(201);
+      const [result] = body as UploadResult[];
+      if (result?.status !== 'created') throw new Error(JSON.stringify(result));
+      expect(result.document).toMatchObject({
+        name: 'Libro de familia',
+        originalFilename: 'Libro de familia.pdf',
+      });
+      const document = await waitProcessed(agent, result.document.id);
+      expect(document).toMatchObject({ status: 'ready', pageCount: 4 });
+
+      const file = await agent
+        .get(`/api/documents/${document.id}/file?variant=original`)
+        .buffer(true)
+        .parse((res, callback) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => callback(null, Buffer.concat(chunks)));
+        })
+        .expect(200)
+        .expect('Content-Type', 'application/pdf');
+      const original = await PDFDocument.load(file.body as Buffer);
+      // La foto va primero, en una página A4 vertical; después, las del PDF.
+      expect(original.getPageCount()).toBe(4);
+      expect(Math.round(original.getPage(0).getHeight())).toBe(842);
+    });
+
+    it('no une nada si algún fichero no vale y dice cuál', async () => {
+      const before = ((await agent.get('/api/documents').expect(200)).body as DocumentDto[]).length;
+      const unsupported = await agent
+        .post('/api/documents')
+        .field('combine', 'true')
+        .attach('files', await makeJpeg(400, 300), 'foto.jpg')
+        .attach('files', Buffer.from('solo texto'), 'notas.txt')
+        .expect(201);
+      expect(unsupported.body).toEqual([
+        {
+          filename: 'foto.pdf',
+          status: 'rejected',
+          error: expect.stringMatching(/^«notas\.txt»: formato no admitido/),
+        },
+      ]);
+
+      const locked = await agent
+        .post('/api/documents')
+        .field('combine', 'true')
+        .attach('files', await makeJpeg(400, 301), 'foto.jpg')
+        .attach(
+          'files',
+          encryptPdf(await makePdf(1), { ownerPassword: 'propietario', userPassword: 'usuario' }),
+          'con-clave.pdf',
+        )
+        .expect(201);
+      expect(locked.body).toEqual([
+        {
+          filename: 'foto.pdf',
+          status: 'rejected',
+          error: expect.stringMatching(/^«con-clave\.pdf»: .*contraseña de apertura/),
+        },
+      ]);
+      const after = ((await agent.get('/api/documents').expect(200)).body as DocumentDto[]).length;
+      expect(after).toBe(before);
+    });
+
+    it('con un solo fichero lo sube tal cual', async () => {
+      const result = await agent
+        .post('/api/documents')
+        .field('combine', 'true')
+        .attach('files', await makeJpeg(500, 400), 'una.jpg')
+        .expect(201);
+      expect(result.body).toMatchObject([
+        {
+          status: 'created',
+          document: { originalMime: 'image/jpeg', originalFilename: 'una.jpg' },
+        },
+      ]);
+    });
   });
 
   it('exige al menos un fichero', async () => {

@@ -40,12 +40,12 @@ describe('slotCandidates', () => {
       [
         doc('parece-titulo', {
           createdAt: '2026-10-20T10:00:00.000Z',
-          suggestion: { kind: 'degree', name: null, issuedAt: null },
+          suggestion: { kind: 'degree', name: null, issuedAt: null, expiresAt: null },
         }),
         doc('certificacion'),
         doc('parece-certificacion', {
           kind: 'other',
-          suggestion: { kind: 'transcript', name: null, issuedAt: null },
+          suggestion: { kind: 'transcript', name: null, issuedAt: null, expiresAt: null },
         }),
       ],
       ['transcript'],

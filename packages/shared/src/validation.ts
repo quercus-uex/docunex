@@ -1,9 +1,11 @@
 import { MAX_PACKAGE_BYTES, type PackageFileRole } from './procedures.js';
-import type {
-  DocumentAuthenticity,
-  DocumentDetected,
-  DocumentKind,
-  DocumentStatus,
+import {
+  type DocumentAuthenticity,
+  type DocumentDetected,
+  type DocumentKind,
+  type DocumentStatus,
+  EXPIRING_KINDS,
+  expiryStatus,
 } from './documents.js';
 import { getMeritType, type MeritType } from './merits/catalog.js';
 import { type CvSectionCode, getCvSection } from './merits/cv-sections.js';
@@ -34,6 +36,8 @@ export interface ValidationDocument {
   authenticity: DocumentAuthenticity | null;
   /** Fecha de expedición, si se conoce. */
   issuedAt: string | null;
+  /** Fecha de caducidad confirmada por el usuario (documentos de identidad y de residencia). */
+  expiresAt: string | null;
   /** Datos personales encontrados en su texto. */
   detected: DocumentDetected;
 }
@@ -54,6 +58,8 @@ export interface PciValidationInput {
   idDocument: ValidationDocument | null;
   position: { code: string; resolutionDate: string | null };
   date: string | null;
+  /** Fecha de hoy (ISO), para avisar de los documentos caducados. */
+  today?: string;
   requirementDocuments: ValidationDocument[];
   /** Méritos seleccionados. */
   merits: ValidationMerit[];
@@ -97,6 +103,63 @@ export function idMismatchWarning(
     code: 'ID_MISMATCH',
     message: `En "${document.name}" figura el DNI/NIE ${detected} y en tu perfil, ${dni}: comprueba que el documento es tuyo o corrige el DNI/NIE del perfil.`,
     documentId: document.id,
+  };
+}
+
+/** Cómo se nombra cada documento que caduca en los avisos ("Tu DNI caducó…"). */
+const EXPIRING_NOUNS: Partial<Record<DocumentKind, string>> = {
+  identity: 'DNI',
+  nie: 'NIE',
+  passport: 'pasaporte',
+  residence_permit: 'permiso de residencia',
+};
+
+function formatDate(iso: string): string {
+  const [year, month, day] = iso.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+/**
+ * Aviso si un documento de identidad o de residencia está caducado (o caduca pronto) cuando se va a
+ * presentar el trámite: en la fecha del trámite o hoy, la que sea posterior. Usa la caducidad que ha
+ * confirmado el usuario o, si no hay, la leída en el documento (y entonces lo dice: puede ser un error
+ * de lectura). Es motivo habitual de subsanación.
+ */
+export function expiryWarning(
+  document: ValidationDocument,
+  dates: { date: string | null; today?: string },
+  slot?: string,
+): ValidationIssue | null {
+  const confirmed = document.expiresAt;
+  const expiresAt =
+    confirmed ??
+    (EXPIRING_KINDS.includes(document.kind) ? (document.detected.expiresAt ?? null) : null);
+  const today = dates.today ?? dates.date;
+  if (!expiresAt || !today) return null;
+  const reference = dates.date && dates.date > today ? dates.date : today;
+  const status = expiryStatus(expiresAt, reference);
+  if (!status) return null;
+
+  const noun = EXPIRING_NOUNS[document.kind];
+  const subject = noun ? `Tu ${noun}` : `"${document.name}"`;
+  const renewed = noun ? `el ${noun} renovado` : 'el documento renovado';
+  const when = formatDate(expiresAt);
+  let message: string;
+  if (status === 'expired' && expiresAt < today) {
+    message = `${subject} caducó el ${when}. Aporta ${renewed} o el resguardo de la renovación.`;
+  } else if (status === 'expired') {
+    message = `${subject} caduca el ${when}, antes de la fecha del trámite (${formatDate(reference)}). Aporta ${renewed} o el resguardo de la renovación.`;
+  } else {
+    message = `${subject} caduca pronto, el ${when}. Si lo renuevas antes de presentar el trámite, aporta el nuevo.`;
+  }
+  if (!confirmed) {
+    message = `Según lo que hemos leído en "${document.name}", ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
+  }
+  return {
+    code: status === 'expired' ? 'DOCUMENT_EXPIRED' : 'DOCUMENT_EXPIRES_SOON',
+    message,
+    documentId: document.id,
+    ...(slot ? { slot } : {}),
   };
 }
 
@@ -150,6 +213,17 @@ export function validatePciApplication(input: PciValidationInput): ValidationRes
 
   const idMismatch = input.idDocument && idMismatchWarning(input.idDocument, input.profile.dni);
   if (idMismatch) warnings.push(idMismatch);
+  for (const document of [
+    ...(input.idDocument ? [input.idDocument] : []),
+    ...input.requirementDocuments,
+  ]) {
+    const expiry = expiryWarning(
+      document,
+      input,
+      document === input.idDocument ? undefined : 'requirements',
+    );
+    if (expiry) warnings.push(expiry);
+  }
 
   for (const merit of input.merits) {
     const def = getMeritType(merit.type);

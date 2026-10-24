@@ -174,7 +174,8 @@ function vdoc(id: string, overrides: Partial<ValidationDocument> = {}): Validati
     originalSize: 200_000,
     authenticity: null,
     issuedAt: null,
-    detected: { socialSecurityNumber: null, idNumber: null },
+    expiresAt: null,
+    detected: { socialSecurityNumber: null, idNumber: null, expiresAt: null },
     ...overrides,
   };
 }
@@ -295,7 +296,7 @@ describe('validateContractFormalization', () => {
   it('contrasta la vida laboral, el nº de la Seguridad Social y el DNI con el perfil', () => {
     const base = input();
     const detected = (socialSecurityNumber: string | null, idNumber: string | null = null) => ({
-      detected: { socialSecurityNumber, idNumber },
+      detected: { socialSecurityNumber, idNumber, expiresAt: null },
     });
     const result = validateContractFormalization({
       ...base,
@@ -337,6 +338,45 @@ describe('validateContractFormalization', () => {
       },
     });
     expect(ok.warnings).toEqual([]);
+  });
+
+  it('avisa de los documentos de identidad caducados en la fecha del trámite', () => {
+    const base = input();
+    const result = validateContractFormalization({
+      ...base,
+      date: '2026-11-15',
+      profile: { ...base.profile, citizenship: 'other', passport: 'AB123456' },
+      documents: {
+        ...base.documents,
+        identity: [vdoc('pasaporte', { kind: 'passport', expiresAt: '2026-03-01' })],
+        nie: [vdoc('nie', { kind: 'nie', expiresAt: '2026-11-01' })],
+        visa: [vdoc('tie', { kind: 'residence_permit', expiresAt: '2026-12-01' })],
+      },
+    });
+    const expiry = result.warnings.filter((issue) => issue.code.startsWith('DOCUMENT_EXPIR'));
+    expect(expiry).toEqual([
+      {
+        code: 'DOCUMENT_EXPIRED',
+        message:
+          'Tu pasaporte caducó el 01/03/2026. Aporta el pasaporte renovado o el resguardo de la renovación.',
+        documentId: 'pasaporte',
+        slot: 'identity',
+      },
+      {
+        code: 'DOCUMENT_EXPIRED',
+        message:
+          'Tu NIE caduca el 01/11/2026, antes de la fecha del trámite (15/11/2026). Aporta el NIE renovado o el resguardo de la renovación.',
+        documentId: 'nie',
+        slot: 'nie',
+      },
+      {
+        code: 'DOCUMENT_EXPIRES_SOON',
+        message:
+          'Tu permiso de residencia caduca pronto, el 01/12/2026. Si lo renuevas antes de presentar el trámite, aporta el nuevo.',
+        documentId: 'tie',
+        slot: 'visa',
+      },
+    ]);
   });
 
   it('no deja presentar un original de más de 10 MB', () => {

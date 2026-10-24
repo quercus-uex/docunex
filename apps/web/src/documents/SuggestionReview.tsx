@@ -3,7 +3,7 @@ import { Anchor, Button, Group, Paper, Stack, Text, ThemeIcon, Title } from '@ma
 import { notifications } from '@mantine/notifications';
 import { IconCheck, IconSparkles } from '@tabler/icons-react';
 import { useState } from 'react';
-import { formatIsoDate } from '../utils/format';
+import { formatIsoDate, todayIso } from '../utils/format';
 import {
   documentFileUrl,
   suggestedChanges,
@@ -15,8 +15,22 @@ import {
 export function SuggestionSentence({ document }: { document: DocumentDto }) {
   const changes = suggestedChanges(document);
   const name = <strong>«{document.name}»</strong>;
-  if (!changes.kind && !changes.issuedAt && !changes.name) {
+  if (!changes.kind && !changes.issuedAt && !changes.name && !changes.expiresAt) {
     return <>Los datos de {name} parecen correctos.</>;
+  }
+  const expiry = changes.expiresAt && (
+    <>
+      {' '}
+      {changes.expiresAt < todayIso() ? 'Caducó el ' : 'Es válido hasta el '}
+      <strong>{formatIsoDate(changes.expiresAt)}</strong>.
+    </>
+  );
+  if (!changes.kind && !changes.issuedAt && !changes.name) {
+    return (
+      <>
+        Hemos leído la caducidad de {name}.{expiry}
+      </>
+    );
   }
   return (
     <>
@@ -47,6 +61,7 @@ export function SuggestionSentence({ document }: { document: DocumentDto }) {
           <strong>«{changes.name}»</strong>.
         </>
       )}
+      {expiry}
     </>
   );
 }

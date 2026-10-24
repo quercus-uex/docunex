@@ -5,11 +5,18 @@ export type DocumentUsage = DocumentDto['usage'];
 
 const NO_USAGE: DocumentUsage = { merits: 0, procedures: 0, idDocument: false };
 
-/** Nº de la Seguridad Social y DNI/NIE leídos en el texto del documento. */
-export function documentDetected(document: Pick<Document, 'analysis'>): DocumentDetected {
+/**
+ * Nº de la Seguridad Social, DNI/NIE y caducidad leídos en el texto del documento. La caducidad leída
+ * deja de contar en cuanto el usuario la confirma (o pone otra) o revisa el documento.
+ */
+export function documentDetected(
+  document: Pick<Document, 'analysis' | 'expiresAt' | 'reviewedAt'>,
+): DocumentDetected {
   return {
     socialSecurityNumber: document.analysis?.socialSecurityNumber ?? null,
     idNumber: document.analysis?.idNumber ?? null,
+    expiresAt:
+      document.expiresAt || document.reviewedAt ? null : (document.analysis?.expiresAt ?? null),
   };
 }
 
@@ -29,6 +36,7 @@ export function toDocumentDto(
     pdfSize: document.pdfSize,
     pageCount: document.pageCount,
     issuedAt: document.issuedAt,
+    expiresAt: document.expiresAt,
     status: document.status,
     errorMessage: document.errorMessage,
     authenticity: document.authenticity,

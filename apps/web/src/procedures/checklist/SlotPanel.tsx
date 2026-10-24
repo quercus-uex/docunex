@@ -35,15 +35,12 @@ import {
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import {
-  documentFileUrl,
-  useAcceptSuggestion,
-  useUpdateDocument,
-  useUploadDocuments,
-} from '../../documents/api';
+import { documentFileUrl, useAcceptSuggestion, useUpdateDocument } from '../../documents/api';
+import { CameraCaptureButton } from '../../documents/CameraCaptureButton';
 import { DocumentEditModal } from '../../documents/DocumentEditModal';
 import { DocumentStatusBadge } from '../../documents/DocumentStatusBadge';
-import { notifyUploadResults } from '../../documents/uploadNotifications';
+import { ExpiredBadge } from '../../documents/ExpiredBadge';
+import { useDocumentUpload } from '../../documents/useDocumentUpload';
 import { formatIsoDate } from '../../utils/format';
 import { Disclosure } from '../ui';
 import type { SlotUpdate } from './useSlotDocuments';
@@ -150,7 +147,6 @@ export function SlotPanel({
   /** Si se da, cada documento aportado muestra un selector para cambiar su tipo entre estos. */
   kindChoices?: readonly DocumentKind[];
 }) {
-  const upload = useUploadDocuments();
   const [editing, setEditing] = useState<DocumentDto | null>(null);
   const byId = new Map(documents.map((document) => [document.id, document]));
   const full = value.length >= MAX_MERIT_DOCUMENTS;
@@ -181,22 +177,7 @@ export function SlotPanel({
         ? current.filter((other) => other !== id)
         : current.map((other) => (other === id ? newer : other)),
     );
-  const uploadFiles = (files: File[]) => {
-    if (files.length === 0) return;
-    upload.mutate(
-      { files, kind: uploadKind },
-      {
-        onSuccess: (results) => {
-          notifyUploadResults(results);
-          add(
-            results.flatMap((result) => (result.status === 'rejected' ? [] : [result.document.id])),
-          );
-        },
-        onError: (error) =>
-          notifications.show({ color: 'red', title: 'No se pudo subir', message: error.message }),
-      },
-    );
-  };
+  const upload = useDocumentUpload({ kind: uploadKind, onUploaded: add });
 
   // Las versiones nuevas de lo aportado ya se ofrecen con "Usar la nueva".
   const newer = value.flatMap((id) => byId.get(id)?.newerVersionId ?? []);
@@ -302,7 +283,7 @@ export function SlotPanel({
             disabled={full}
             style={{ flex: 1, minWidth: 200 }}
           />
-          <FileButton onChange={uploadFiles} accept={ACCEPT} multiple disabled={full}>
+          <FileButton onChange={upload.start} accept={ACCEPT} multiple disabled={full}>
             {(props) => (
               <Button
                 {...props}
@@ -315,8 +296,15 @@ export function SlotPanel({
               </Button>
             )}
           </FileButton>
+          <CameraCaptureButton
+            kind={uploadKind}
+            loading={upload.isPending}
+            disabled={full}
+            onSubmit={(files, name) => upload.send({ files, combine: true, name })}
+          />
         </Group>
       )}
+      {upload.modal}
       <DocumentEditModal document={editing} onClose={() => setEditing(null)} />
     </Stack>
   );
@@ -410,6 +398,7 @@ function AttachedDocument({
                   </Text>
                 )}
                 <DocumentStatusBadge document={document} />
+                <ExpiredBadge document={document} />
               </Group>
             )}
             {hint && <SuggestionHint document={document} hint={hint} readOnly={readOnly} />}

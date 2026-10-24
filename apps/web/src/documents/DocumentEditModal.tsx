@@ -2,6 +2,7 @@ import {
   DOCUMENT_KIND_LABELS,
   type DocumentDto,
   type DocumentKind,
+  EXPIRING_KINDS,
   updateDocumentSchema,
 } from '@docunex/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -75,15 +76,25 @@ function EditForm({ document, onClose }: { document: DocumentDto; onClose: () =>
     formState: { errors },
   } = useForm({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: document.name, kind: document.kind, issuedAt: document.issuedAt },
+    defaultValues: {
+      name: document.name,
+      kind: document.kind,
+      issuedAt: document.issuedAt,
+      expiresAt: document.expiresAt,
+    },
   });
-  const [name, kind, issuedAt] = useWatch({ control, name: ['name', 'kind', 'issuedAt'] });
+  const [name, kind, issuedAt, expiresAt] = useWatch({
+    control,
+    name: ['name', 'kind', 'issuedAt', 'expiresAt'],
+  });
   const suggestion = document.suggestion;
   const use = { shouldDirty: true, shouldValidate: true } as const;
+  // Solo caducan los documentos de identidad y de residencia.
+  const expires = EXPIRING_KINDS.includes(kind);
 
   const submit = handleSubmit((input) =>
     update.mutate(
-      { id: document.id, input },
+      { id: document.id, input: { ...input, expiresAt: expires ? input.expiresAt : null } },
       {
         onSuccess: () => {
           notifications.show({ color: 'green', message: 'Documento actualizado' });
@@ -163,6 +174,31 @@ function EditForm({ document, onClose }: { document: DocumentDto; onClose: () =>
             </Suggested>
           )}
         </div>
+        {expires && (
+          <div>
+            <Controller
+              control={control}
+              name="expiresAt"
+              render={({ field }) => (
+                <DateInput
+                  label="Válido hasta"
+                  description="Fecha de caducidad. Déjala vacía si es permanente."
+                  placeholder="Opcional"
+                  valueFormat="DD/MM/YYYY"
+                  clearable
+                  value={field.value}
+                  onChange={field.onChange}
+                  error={errors.expiresAt?.message}
+                />
+              )}
+            />
+            {suggestion?.expiresAt && suggestion.expiresAt !== expiresAt && (
+              <Suggested onUse={() => setValue('expiresAt', suggestion.expiresAt, use)}>
+                {formatIsoDate(suggestion.expiresAt)}
+              </Suggested>
+            )}
+          </div>
+        )}
 
         <Divider label="Detalles" labelPosition="left" />
         <DocumentDetails document={document} />

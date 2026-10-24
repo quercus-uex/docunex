@@ -144,6 +144,42 @@ export async function normalizePdf(data: Uint8Array): Promise<NormalizedPdf> {
   return result;
 }
 
+/** Un fichero de los que se unen en un documento. */
+export interface CombinedPart {
+  data: Uint8Array;
+  mime: AcceptedMimeType;
+  filename: string;
+}
+
+/**
+ * Une varios ficheros (imágenes y PDF), en su orden, en un único PDF: las dos caras del DNI, las
+ * páginas del libro de familia fotografiadas una a una… Cada uno se normaliza como si se subiera
+ * solo; si alguno no se puede procesar (un PDF con contraseña de apertura, una imagen dañada), el
+ * error dice cuál es.
+ */
+export async function combineIntoPdf(parts: readonly CombinedPart[]): Promise<NormalizedPdf> {
+  const combined = await PDFDocument.create();
+  for (const part of parts) {
+    let normalized: NormalizedPdf;
+    try {
+      normalized =
+        part.mime === 'application/pdf'
+          ? await normalizePdf(part.data)
+          : await imageToPdf(part.data);
+    } catch (error) {
+      if (error instanceof DocumentProcessingError) {
+        throw new DocumentProcessingError(`«${part.filename}»: ${error.message}`);
+      }
+      throw error;
+    }
+    const source = await PDFDocument.load(normalized.pdf);
+    for (const page of await combined.copyPages(source, source.getPageIndices())) {
+      combined.addPage(page);
+    }
+  }
+  return { pdf: await combined.save(), pageCount: combined.getPageCount() };
+}
+
 /**
  * Si un PDF lleva firma electrónica incrustada (PAdES o PKCS#7), como los documentos electrónicos
  * originales y las copias auténticas que expiden las administraciones. Busca un diccionario de firma

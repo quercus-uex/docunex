@@ -38,7 +38,8 @@ function doc(
     originalSize: 1000,
     authenticity: null,
     issuedAt: null,
-    detected: { socialSecurityNumber: null, idNumber: null },
+    expiresAt: null,
+    detected: { socialSecurityNumber: null, idNumber: null, expiresAt: null },
   };
 }
 

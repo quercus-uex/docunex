@@ -274,6 +274,28 @@ describe('Formalización del contrato (e2e)', () => {
     expect(await outdated()).toBe(false);
   });
 
+  it('avisa si el DNI aportado está caducado, sin dejar desfasado lo generado', async () => {
+    const validation = async () =>
+      (await agent.get(`/api/procedures/${procedure.id}/validation`).expect(200))
+        .body as ValidationResult;
+    const dni = documents.DNI!.id;
+    await agent.patch(`/api/documents/${dni}`).send({ expiresAt: '2026-01-15' }).expect(200);
+    const result = await validation();
+    expect(result.warnings).toContainEqual({
+      code: 'DOCUMENT_EXPIRED',
+      message:
+        'Tu DNI caducó el 15/01/2026. Aporta el DNI renovado o el resguardo de la renovación.',
+      documentId: dni,
+      slot: 'identity',
+    });
+    // La caducidad solo cuenta para las reglas: lo generado sigue valiendo.
+    expect(result.outdated).toBe(false);
+    await agent.patch(`/api/documents/${dni}`).send({ expiresAt: null }).expect(200);
+    expect((await validation()).warnings.map((issue) => issue.code)).not.toContain(
+      'DOCUMENT_EXPIRED',
+    );
+  });
+
   it('la plaza muestra sus trámites', async () => {
     const { body } = await agent.get(`/api/positions/${position.id}`).expect(200);
     expect((body as PositionDto).procedures).toEqual([

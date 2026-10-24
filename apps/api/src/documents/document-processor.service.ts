@@ -1,8 +1,8 @@
-import { analyzeDocument, contentFingerprint } from '@docunex/shared';
+import { analyzeDocument, contentFingerprint, EXPIRING_KINDS } from '@docunex/shared';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'node:crypto';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Raw, Repository } from 'typeorm';
 import { today } from '../generation/snapshot.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -52,13 +52,19 @@ export class DocumentProcessor implements OnApplicationBootstrap {
 
   /**
    * Completa los documentos procesados antes de que se guardara su autenticidad (los PDF) o su
-   * análisis, leyendo su original y su versión normalizada.
+   * análisis (o, en los de identidad y residencia, la caducidad del análisis), leyendo su original y
+   * su versión normalizada.
    */
   async analyzeExisting(): Promise<void> {
     const pending = await this.documents.find({
       where: [
         { originalMime: 'application/pdf', status: 'ready', authenticity: IsNull() },
         { status: 'ready', analysis: IsNull() },
+        {
+          status: 'ready',
+          kind: In(EXPIRING_KINDS),
+          analysis: Raw((column) => `NOT (${column} ? 'expiresAt')`),
+        },
       ],
       select: {
         id: true,

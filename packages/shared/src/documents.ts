@@ -78,6 +78,32 @@ export const SINGLE_VERSION_KINDS: readonly DocumentKind[] = [
   'work_history',
 ];
 
+/** Documentos de identidad y de residencia: tienen fecha de caducidad (salvo el DNI permanente). */
+export const EXPIRING_KINDS: readonly DocumentKind[] = [
+  'identity',
+  'nie',
+  'passport',
+  'residence_permit',
+];
+
+/** Días antes de la caducidad en los que se avisa de que un documento caduca pronto. */
+export const EXPIRES_SOON_DAYS = 30;
+
+/**
+ * Si un documento con fecha de caducidad está caducado (`expired`) o caduca en los próximos
+ * `EXPIRES_SOON_DAYS` días (`soon`) en la fecha `reference` (ISO); `null` si está en vigor o no caduca.
+ */
+export function expiryStatus(
+  expiresAt: string | null | undefined,
+  reference: string,
+): 'expired' | 'soon' | null {
+  if (!expiresAt) return null;
+  if (expiresAt < reference) return 'expired';
+  const soon = new Date(`${reference}T00:00:00Z`);
+  soon.setUTCDate(soon.getUTCDate() + EXPIRES_SOON_DAYS);
+  return expiresAt <= soon.toISOString().slice(0, 10) ? 'soon' : null;
+}
+
 /**
  * Lo que DocUNEx propone cambiar en un documento tras leer su contenido; cada campo es `null` si no
  * propone nada. El usuario lo acepta o lo descarta: nunca se aplica solo.
@@ -86,6 +112,8 @@ export interface DocumentSuggestion {
   kind: DocumentKind | null;
   name: string | null;
   issuedAt: string | null;
+  /** Fecha de caducidad (solo en los documentos de identidad y residencia, `EXPIRING_KINDS`). */
+  expiresAt: string | null;
 }
 
 /** Datos personales encontrados en el texto del documento, para contrastarlos con el perfil. */
@@ -94,6 +122,11 @@ export interface DocumentDetected {
   socialSecurityNumber: string | null;
   /** DNI o NIE (sin espacios ni guiones). */
   idNumber: string | null;
+  /**
+   * Fecha de caducidad leída en el documento, mientras el usuario no la haya confirmado ni revisado
+   * el documento: sirve para avisar de que parece caducado, no para darlo por hecho.
+   */
+  expiresAt: string | null;
 }
 
 /**
@@ -118,6 +151,8 @@ export interface DocumentDto {
   pdfSize: number | null;
   pageCount: number | null;
   issuedAt: string | null;
+  /** Fecha de caducidad de un documento de identidad o de residencia; `null` si no tiene o no se sabe. */
+  expiresAt: string | null;
   status: DocumentStatus;
   errorMessage: string | null;
   /** Si se puede verificar como original electrónico; `null` si no es un PDF o no se sabe. */
@@ -200,6 +235,7 @@ export const updateDocumentSchema = z
     name: z.string().trim().min(1, 'Indica un nombre').max(255),
     kind: documentKindSchema,
     issuedAt: isoDateSchema.nullable(),
+    expiresAt: isoDateSchema.nullable(),
   })
   .partial();
 
@@ -215,6 +251,13 @@ export const listDocumentsQuerySchema = z.object({
 /** Campos del formulario multipart de `POST /documents`, además de `files`. */
 export const uploadDocumentsBodySchema = z.object({
   kind: documentKindSchema.optional(),
+  /**
+   * Une todos los ficheros, en el orden en que se envían, en un único documento (las dos caras del
+   * DNI, las páginas del libro de familia fotografiadas una a una…).
+   */
+  combine: z.stringbool().optional(),
+  /** Nombre del documento unido; si no se da, el del primer fichero. */
+  name: z.string().trim().min(1).max(255).optional(),
 });
 
 /** Resultado de cada fichero de una subida por lotes. */

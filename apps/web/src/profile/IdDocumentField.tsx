@@ -1,8 +1,9 @@
 import { DOCUMENT_KIND_LABELS, type DocumentDto, type DocumentKind } from '@docunex/shared';
 import { Anchor, Button, FileButton, Group, Select, Stack } from '@mantine/core';
 import { IconUpload } from '@tabler/icons-react';
-import { documentFileUrl, useDocuments, useUploadDocuments } from '../documents/api';
-import { notifyUploadResults } from '../documents/uploadNotifications';
+import { documentFileUrl, useDocuments } from '../documents/api';
+import { CameraCaptureButton } from '../documents/CameraCaptureButton';
+import { useDocumentUpload } from '../documents/useDocumentUpload';
 
 /** Tipos que sirven como copia del documento de identidad: se ofrecen primero. */
 const IDENTITY_KINDS: readonly DocumentKind[] = ['identity', 'nie', 'passport'];
@@ -34,7 +35,11 @@ export function IdDocumentField({
   error?: string;
 }) {
   const { data: documents = [] } = useDocuments();
-  const upload = useUploadDocuments();
+  // Si se suben varios (anverso y reverso por separado), se elige el primero.
+  const upload = useDocumentUpload({
+    kind: 'identity',
+    onUploaded: ([id]) => id && onChange(id),
+  });
 
   const identity = documents.filter(isIdentity);
   const others = documents.filter((document) => !isIdentity(document));
@@ -44,20 +49,6 @@ export function IdDocumentField({
       : []),
     ...(others.length > 0 ? [{ group: 'Otros documentos', items: others.map(option) }] : []),
   ];
-
-  const uploadFile = (file: File | null) => {
-    if (!file) return;
-    upload.mutate(
-      { files: [file], kind: 'identity' },
-      {
-        onSuccess: (results) => {
-          notifyUploadResults(results);
-          const [result] = results;
-          if (result && result.status !== 'rejected') onChange(result.document.id);
-        },
-      },
-    );
-  };
 
   return (
     <Stack gap="xs">
@@ -76,8 +67,9 @@ export function IdDocumentField({
           style={{ flex: 1, minWidth: 'min(100%, 16rem)' }}
         />
         <FileButton
-          onChange={uploadFile}
+          onChange={upload.start}
           accept="application/pdf,image/jpeg,image/png,image/tiff,image/webp"
+          multiple
         >
           {(props) => (
             <Button
@@ -90,7 +82,13 @@ export function IdDocumentField({
             </Button>
           )}
         </FileButton>
+        <CameraCaptureButton
+          kind="identity"
+          loading={upload.isPending}
+          onSubmit={(files, name) => upload.send({ files, combine: true, name })}
+        />
       </Group>
+      {upload.modal}
       {value && (
         <Anchor href={documentFileUrl(value)} target="_blank" size="sm">
           Ver el documento seleccionado

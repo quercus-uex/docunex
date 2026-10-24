@@ -57,13 +57,18 @@ function issueFix(issue: ValidationIssue, handlers: FixHandlers): Fix | null {
     const slot = Object.entries(procedure.documents).find(([, ids]) =>
       ids?.includes(issue.documentId!),
     )?.[0];
-    return slot
-      ? {
-          label: 'Ver',
-          onClick: () =>
-            goTo(documentsStep, procedure.kind === 'contract_formalization' ? slot : undefined),
-        }
-      : { label: 'Ir a documentos', to: '/documentos' };
+    if (slot) {
+      return {
+        label: 'Ver',
+        onClick: () =>
+          goTo(documentsStep, procedure.kind === 'contract_formalization' ? slot : undefined),
+      };
+    }
+    // La copia del DNI de la solicitud PCI se elige en el perfil: ahí se cambia por la renovada.
+    if (issue.code === 'DOCUMENT_EXPIRED' || issue.code === 'DOCUMENT_EXPIRES_SOON') {
+      return { label: 'Cambiar en el perfil', to: '/perfil?seccion=personal' };
+    }
+    return { label: 'Ir a documentos', to: '/documentos' };
   }
   return null;
 }

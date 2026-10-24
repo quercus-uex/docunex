@@ -29,7 +29,10 @@ export class Document extends UserOwnedEntity {
   @Column({ type: 'varchar', length: 500 })
   originalKey: string;
 
-  /** Del fichero original, para detectar duplicados. */
+  /**
+   * Del fichero original, para detectar duplicados. En un documento unido a partir de varios
+   * ficheros, el de la lista de los de cada fichero, en su orden (`combinedSha256`).
+   */
   @Column({ type: 'char', length: 64 })
   sha256: string;
 
@@ -49,6 +52,10 @@ export class Document extends UserOwnedEntity {
 
   @Column({ type: 'date', nullable: true })
   issuedAt: string | null;
+
+  /** Caducidad de un documento de identidad o de residencia, confirmada por el usuario. */
+  @Column({ type: 'date', nullable: true })
+  expiresAt: string | null;
 
   /** Lo que se deduce de su texto (tipo, nombre, fecha, nº de la Seguridad Social, DNI). */
   @Column({ type: 'jsonb', nullable: true })

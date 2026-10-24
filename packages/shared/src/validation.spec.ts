@@ -18,7 +18,8 @@ function doc(id: string, overrides: Partial<ValidationDocument> = {}): Validatio
     originalSize: 100_000,
     authenticity: null,
     issuedAt: null,
-    detected: { socialSecurityNumber: null, idNumber: null },
+    expiresAt: null,
+    detected: { socialSecurityNumber: null, idNumber: null, expiresAt: null },
     ...overrides,
   };
 }
@@ -149,7 +150,11 @@ describe('validatePciApplication', () => {
   });
 
   it('avisa si la copia del DNI es de otro DNI', () => {
-    const detected = (idNumber: string) => ({ socialSecurityNumber: null, idNumber });
+    const detected = (idNumber: string) => ({
+      socialSecurityNumber: null,
+      idNumber,
+      expiresAt: null,
+    });
     const result = validatePciApplication(
       input({ idDocument: doc('dni', { kind: 'identity', detected: detected('87654321X') }) }),
     );
@@ -158,6 +163,56 @@ describe('validatePciApplication', () => {
     expect(
       validatePciApplication(
         input({ idDocument: doc('dni', { kind: 'identity', detected: detected('12345678Z') }) }),
+      ).warnings,
+    ).toEqual([]);
+  });
+
+  it('avisa si la copia del DNI está caducada o caduca pronto', () => {
+    const dni = (overrides: Partial<ValidationDocument>) =>
+      input({ idDocument: doc('dni', { kind: 'identity', ...overrides }), today: '2026-10-24' });
+    const expired = validatePciApplication(dni({ expiresAt: '2026-05-12' }));
+    expect(expired.warnings).toEqual([
+      {
+        code: 'DOCUMENT_EXPIRED',
+        message:
+          'Tu DNI caducó el 12/05/2026. Aporta el DNI renovado o el resguardo de la renovación.',
+        documentId: 'dni',
+      },
+    ]);
+    const soon = validatePciApplication(dni({ expiresAt: '2026-11-10' }));
+    expect(codes(soon.warnings)).toEqual(['DOCUMENT_EXPIRES_SOON']);
+    expect(soon.warnings[0]!.message).toBe(
+      'Tu DNI caduca pronto, el 10/11/2026. Si lo renuevas antes de presentar el trámite, aporta el nuevo.',
+    );
+    expect(validatePciApplication(dni({ expiresAt: '2031-05-12' })).warnings).toEqual([]);
+  });
+
+  it('con la caducidad leída y sin confirmar, el aviso lo dice', () => {
+    const result = validatePciApplication(
+      input({
+        idDocument: doc('dni', {
+          kind: 'passport',
+          detected: { socialSecurityNumber: null, idNumber: null, expiresAt: '2026-01-31' },
+        }),
+        today: '2026-10-24',
+      }),
+    );
+    expect(result.warnings[0]!.message).toBe(
+      'Según lo que hemos leído en "Documento dni", tu pasaporte caducó el 31/01/2026. Aporta el pasaporte renovado o el resguardo de la renovación.',
+    );
+    // La caducidad leída solo cuenta en los documentos de identidad y de residencia.
+    expect(
+      validatePciApplication(
+        input({
+          requirementDocuments: [
+            doc('titulo', {
+              kind: 'degree',
+              detected: { socialSecurityNumber: null, idNumber: null, expiresAt: '2026-01-31' },
+            }),
+            transcript,
+          ],
+          today: '2026-10-24',
+        }),
       ).warnings,
     ).toEqual([]);
   });

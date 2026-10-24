@@ -38,6 +38,7 @@ function toSnapshotDocument(document: Document): SnapshotDocument {
     originalSize: document.originalSize,
     authenticity: document.authenticity,
     issuedAt: document.issuedAt,
+    expiresAt: document.expiresAt,
     detected: documentDetected(document),
   };
 }

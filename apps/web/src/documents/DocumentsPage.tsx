@@ -53,6 +53,7 @@ import {
 } from './api';
 import { DocumentEditModal } from './DocumentEditModal';
 import { DocumentStatusBadge } from './DocumentStatusBadge';
+import { ExpiredBadge } from './ExpiredBadge';
 import { documentsToReview } from './kinds';
 import { SuggestionReview } from './SuggestionReview';
 import { UploadDropzone } from './UploadDropzone';
@@ -273,6 +274,7 @@ function DocumentItem({
               {DOCUMENT_KIND_LABELS[document.kind]}
             </Badge>
             <DocumentStatusBadge document={document} hideReady />
+            <ExpiredBadge document={document} />
             {document.newerVersionId && (
               <Badge variant="light" color="orange" size="md" tt="none">
                 Versión anterior
