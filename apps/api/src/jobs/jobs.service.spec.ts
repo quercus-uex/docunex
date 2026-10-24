@@ -31,4 +31,10 @@ describe('papel del proceso', () => {
     await expect(jobs.work('cola', handler)).resolves.toBeUndefined();
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it('un proceso solo de API no busca trabajos interrumpidos', () => {
+    const task = vi.fn(() => Promise.resolve());
+    jobsFor('api').every('limpieza', 1000, task);
+    expect(task).not.toHaveBeenCalled();
+  });
 });

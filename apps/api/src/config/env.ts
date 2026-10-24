@@ -81,6 +81,11 @@ export const envSchema = z.object({
   GENERATION_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
   /** Documentos que normaliza y analiza a la vez cada proceso. */
   DOCUMENT_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  /**
+   * Segundos que se espera al parar a que terminen los trabajos en curso. Debe ser algo menor que el
+   * tiempo que da el orquestador antes de matar el proceso (`stop_grace_period: 2m` en el compose).
+   */
+  JOBS_STOP_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(3600).default(110),
   /** Aplicación web compilada que sirve la API. Por defecto, `apps/web/dist` en producción. */
   WEB_DIST_DIR: z.string().min(1).optional(),
 });

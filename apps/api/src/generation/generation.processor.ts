@@ -8,9 +8,14 @@ import type {
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, LessThan, Repository } from 'typeorm';
 import type { Env } from '../config/env.js';
-import { JobsService } from '../jobs/jobs.service.js';
+import {
+  INTERRUPTED_MESSAGE,
+  JobsService,
+  RECOVERY_INTERVAL_MS,
+  STALE_AFTER_MS,
+} from '../jobs/jobs.service.js';
 import { extractPageTexts } from '../pdf/text.js';
 import { Procedure } from '../procedures/procedure.entity.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -66,6 +71,42 @@ export class GenerationProcessor implements OnApplicationBootstrap {
       ({ packageId }) => this.process(packageId),
       { concurrency: this.config.get('GENERATION_CONCURRENCY', { infer: true }) },
     );
+    this.jobs.every('Expedientes interrumpidos', RECOVERY_INTERVAL_MS, () =>
+      this.recoverInterrupted(),
+    );
+  }
+
+  /**
+   * Da por fallidos los expedientes que se quedaron en cola o generándose porque el proceso que los
+   * hacía murió (sin trabajo pendiente en la cola), para que se puedan volver a generar: si no,
+   * seguirían «generándose» para siempre y no se podría pedir otra versión. Devuelve cuántos.
+   */
+  async recoverInterrupted(staleAfterMs = STALE_AFTER_MS): Promise<number> {
+    const active = In(['queued', 'running']);
+    const candidates = await this.packages.find({
+      where: { status: active, updatedAt: LessThan(new Date(Date.now() - staleAfterMs)) },
+      select: { id: true },
+    });
+    let recovered = 0;
+    for (const { id } of candidates) {
+      if (await this.jobs.hasPendingJob(GENERATE_PACKAGE_QUEUE, { packageId: id })) continue;
+      const { affected } = await this.packages.update(
+        { id, status: active },
+        {
+          status: 'failed',
+          progress: null,
+          errors: [{ code: 'GENERATION_INTERRUPTED', message: INTERRUPTED_MESSAGE }],
+          finishedAt: new Date(),
+        },
+      );
+      if (!affected) continue;
+      recovered++;
+      const pkg = await this.packages.findOneBy({ id });
+      if (pkg) this.events.emit({ ...toPackageSummary(pkg), files: [] });
+    }
+    if (recovered > 0)
+      this.logger.warn(`Expedientes interrumpidos marcados como fallidos: ${recovered}`);
+    return recovered;
   }
 
   async process(packageId: string): Promise<void> {

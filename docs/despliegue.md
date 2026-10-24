@@ -60,6 +60,7 @@ navegador ──HTTPS──▶ proxy inverso (nginx…) ──HTTP──▶ api 
 | `PROCESS_ROLE`                    | no                | `all`                          | `all`, `api` o `worker`.                                                                                                     |
 | `GENERATION_CONCURRENCY`          | no                | `1`                            | Expedientes que genera a la vez cada proceso worker.                                                                         |
 | `DOCUMENT_CONCURRENCY`            | no                | `2`                            | Documentos que normaliza y analiza a la vez cada worker (y workers de Tesseract que mantiene; se cierran tras 1 min sin uso). |
+| `JOBS_STOP_TIMEOUT_SECONDS`       | no                | `110`                          | Segundos que espera un worker al pararse a que acaben sus trabajos. Algo menos que `stop_grace_period` (2 min en el compose). |
 | `WEB_DIST_DIR`                    | no                | `apps/web/dist` en producción  | Aplicación web compilada que sirve la API.                                                                                   |
 | `UEX_PCI_URL`                     | no                | web de la UEx                  | Página de convocatorias PCI.                                                                                                 |
 | `APP_URL`                         | sí en producción  | `http://localhost:5173`        | Dirección pública de la web (`https://docunex.unex.es`): enlaces de los correos y vuelta del inicio de sesión único.         |
@@ -275,6 +276,11 @@ no es una copia.
   de memoria del servicio `worker` en consecuencia.
 - **La API** apenas consume (salvo las subidas con `combine=true`). Se pueden poner varias réplicas
   detrás del proxy: las sesiones son JWT sin estado y el SSE funciona en cualquier réplica.
+- **Trabajos interrumpidos**: al pararse, cada worker espera hasta `JOBS_STOP_TIMEOUT_SECONDS` a que
+  terminen sus trabajos. Si un worker muere a mitad (falta de memoria, `kill -9`…), pg-boss da su
+  trabajo por caducado a los 15 minutos y los workers, al arrancar y cada 10 minutos, pasan el
+  expediente a «fallido» o el documento a «error» con el mensaje «Se interrumpió el proceso; vuelve a
+  intentarlo», para que el usuario lo genere o reprocese de nuevo.
 - **Conexiones a PostgreSQL**: cada proceso abre un pool de hasta 10 conexiones más las de pg-boss y una
   de LISTEN; con muchas réplicas, revisa `max_connections`.
 

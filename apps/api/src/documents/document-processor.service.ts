@@ -8,10 +8,15 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'node:crypto';
-import { In, IsNull, Raw, Repository } from 'typeorm';
+import { In, IsNull, LessThan, Raw, Repository } from 'typeorm';
 import type { Env } from '../config/env.js';
 import { today } from '../generation/snapshot.js';
-import { JobsService } from '../jobs/jobs.service.js';
+import {
+  INTERRUPTED_MESSAGE,
+  JobsService,
+  RECOVERY_INTERVAL_MS,
+  STALE_AFTER_MS,
+} from '../jobs/jobs.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { Document } from './document.entity.js';
 import { extractPageTexts } from '../pdf/text.js';
@@ -56,6 +61,9 @@ export class DocumentProcessor implements OnApplicationBootstrap, OnApplicationS
       ({ documentId }) => this.process(documentId),
       { concurrency },
     );
+    this.jobs.every('Documentos interrumpidos', RECOVERY_INTERVAL_MS, () =>
+      this.recoverInterrupted(),
+    );
     // En segundo plano: no retrasa el arranque.
     void this.analyzeExisting().catch((error: unknown) =>
       this.logger.error('Análisis de los documentos', (error as Error).stack),
@@ -64,6 +72,28 @@ export class DocumentProcessor implements OnApplicationBootstrap, OnApplicationS
 
   onApplicationShutdown(): Promise<void> {
     return closeOcr();
+  }
+
+  /**
+   * Pasa a error los documentos que se quedaron procesándose porque el proceso que los hacía murió
+   * (sin trabajo pendiente en la cola), para que se puedan reprocesar. Devuelve cuántos.
+   */
+  async recoverInterrupted(staleAfterMs = STALE_AFTER_MS): Promise<number> {
+    const candidates = await this.documents.find({
+      where: { status: 'processing', updatedAt: LessThan(new Date(Date.now() - staleAfterMs)) },
+      select: { id: true },
+    });
+    let recovered = 0;
+    for (const { id } of candidates) {
+      if (await this.jobs.hasPendingJob(NORMALIZE_DOCUMENT_QUEUE, { documentId: id })) continue;
+      const { affected } = await this.documents.update(
+        { id, status: 'processing' },
+        { status: 'error', errorMessage: INTERRUPTED_MESSAGE },
+      );
+      recovered += affected ?? 0;
+    }
+    if (recovered > 0) this.logger.warn(`Documentos interrumpidos pasados a error: ${recovered}`);
+    return recovered;
   }
 
   /**
