@@ -127,38 +127,43 @@ export function DocumentsPage() {
 
       <SuggestionReview documents={toReview} onEdit={setEditing} />
 
-      <Stack gap="sm">
-        <Group gap="sm">
-          <TextInput
-            placeholder="Buscar por nombre"
-            leftSection={<IconSearch size={16} />}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            w={{ base: '100%', xs: 320 }}
-            aria-label="Buscar documentos por nombre"
-          />
-          <Checkbox
-            label="Solo sin uso"
-            checked={unused}
-            onChange={(event) => setUnused(event.currentTarget.checked)}
-          />
-        </Group>
-        <Chip.Group value={group} onChange={(value) => setGroup(value)}>
-          <Group gap="xs" role="group" aria-label="Filtrar por tipo de documento">
-            <Chip value={ALL} variant="light">
-              Todos ({all.length})
-            </Chip>
-            {DOCUMENT_KIND_GROUPS.map((item) => {
-              const count = all.filter((document) => item.kinds.includes(document.kind)).length;
-              return (
-                <Chip key={item.label} value={item.label} variant="light">
-                  {item.label} ({count})
-                </Chip>
-              );
-            })}
+      {/* Sin documentos, buscar y filtrar no sirven de nada. */}
+      {all.length > 0 && (
+        <Stack gap="sm">
+          <Group gap="sm">
+            <TextInput
+              placeholder="Buscar por nombre"
+              leftSection={<IconSearch size={16} />}
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              w={{ base: '100%', xs: 320 }}
+              aria-label="Buscar documentos por nombre"
+            />
+            <Checkbox
+              label="Solo sin uso"
+              checked={unused}
+              onChange={(event) => setUnused(event.currentTarget.checked)}
+            />
           </Group>
-        </Chip.Group>
-      </Stack>
+          <Chip.Group value={group} onChange={(value) => setGroup(value)}>
+            <Group gap="xs" role="group" aria-label="Filtrar por tipo de documento">
+              <Chip value={ALL} variant="light">
+                Todos ({all.length})
+              </Chip>
+              {DOCUMENT_KIND_GROUPS.map((item) => {
+                const count = all.filter((document) => item.kinds.includes(document.kind)).length;
+                // Solo los tipos que tiene (y el elegido, para poder quitarlo).
+                if (count === 0 && group !== item.label) return null;
+                return (
+                  <Chip key={item.label} value={item.label} variant="light">
+                    {item.label} ({count})
+                  </Chip>
+                );
+              })}
+            </Group>
+          </Chip.Group>
+        </Stack>
+      )}
 
       {error && (
         <Alert color="red" title="No se pudieron cargar los documentos">
