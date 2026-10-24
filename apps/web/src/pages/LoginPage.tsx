@@ -24,6 +24,8 @@ const SSO_ERRORS: Record<string, string> = {
   email: 'La UEx no ha facilitado un correo confirmado para tu cuenta.',
   state: 'El inicio de sesión ha caducado. Vuelve a intentarlo.',
   provider: 'No se pudo entrar con la cuenta de la UEx. Vuelve a intentarlo o usa tu contraseña.',
+  conflict:
+    'Tu correo ya está vinculado en DocUNEx a otra cuenta de la UEx, así que no te hemos dejado entrar. Escribe a soporte para que lo revisen; mientras, puedes entrar con tu correo y contraseña si tienes una.',
 };
 
 export function LoginPage() {
@@ -48,7 +50,9 @@ export function LoginPage() {
     return <Navigate to={from} replace />;
   }
 
-  const ssoError = SSO_ERRORS[params.get('sso') ?? ''];
+  const ssoCode = params.get('sso') ?? '';
+  const ssoError = SSO_ERRORS[ssoCode];
+  const supportContact = ssoCode === 'conflict' ? providers?.supportContact : null;
   const unverified = isEmailNotVerified(login.error);
 
   return (
@@ -56,6 +60,16 @@ export function LoginPage() {
       {ssoError && (
         <Alert color="red" variant="light">
           {ssoError}
+          {supportContact && (
+            <>
+              {' '}
+              Soporte:{' '}
+              <Anchor href={`mailto:${supportContact}`} inherit>
+                {supportContact}
+              </Anchor>
+              .
+            </>
+          )}
         </Alert>
       )}
       {providers?.sso && (

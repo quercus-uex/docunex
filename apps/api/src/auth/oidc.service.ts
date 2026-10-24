@@ -10,8 +10,11 @@ import type { SsoIdentity } from './auth.service.js';
 export const OIDC_STATE_COOKIE = 'docunex_oidc';
 export const OIDC_STATE_TTL_SECONDS = 10 * 60;
 
-/** Motivo por el que no se pudo entrar; la web lo traduce a un mensaje (`/login?sso=…`). */
-export type OidcErrorCode = 'state' | 'email' | 'domain' | 'provider';
+/**
+ * Motivo por el que no se pudo entrar; la web lo traduce a un mensaje (`/login?sso=…`). `conflict`:
+ * la cuenta de ese correo ya está vinculada a otra identidad del proveedor.
+ */
+export type OidcErrorCode = 'state' | 'email' | 'domain' | 'provider' | 'conflict';
 
 export class OidcError extends Error {
   constructor(

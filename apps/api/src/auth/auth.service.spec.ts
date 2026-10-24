@@ -32,16 +32,42 @@ describe('AuthService', () => {
     user.passwordHash = await argon2.hash('contraseña-correcta');
   });
 
+  /** Tokens válidos (en claro) y su propósito; `consume` los gasta. */
+  let validTokens: Map<string, string>;
+  let verified: string[];
+  let linked: { subject: string; ok: boolean }[];
+
   beforeEach(() => {
     sent = [];
+    verified = [];
+    linked = [];
+    validTokens = new Map([['token-de-ana', 'verify_email']]);
     user.emailVerifiedAt = new Date();
     user.sessionVersion = 0;
+    user.oidcSubject = null;
     const users = {
       findByEmailWithPassword: async (email: string) => (email === user.email ? user : null),
       findByEmail: async (email: string) => (email === user.email ? user : null),
       findById: async (id: string) => (id === user.id ? user : null),
+      findByIdWithPassword: async (id: string) => (id === user.id ? user : null),
+      findByOidcSubject: async () => null,
+      markVerified: async (id: string) => void verified.push(id),
+      linkSso: async (_user: User, subject: string) => {
+        const ok = user.oidcSubject === null || user.oidcSubject === subject;
+        linked.push({ subject, ok });
+        return ok;
+      },
     } as unknown as UsersService;
-    const tokens = { issue: async () => 'token' } as unknown as AuthTokensService;
+    const tokens = {
+      issue: async () => 'token',
+      peek: async (token: string, purpose: string) =>
+        validTokens.get(token) === purpose ? user.id : null,
+      consume: async (token: string, purpose: string) => {
+        if (validTokens.get(token) !== purpose) return null;
+        validTokens.delete(token);
+        return user.id;
+      },
+    } as unknown as AuthTokensService;
     const mail = { send: async (message: MailMessage) => void sent.push(message) };
     service = new AuthService(users, jwt, tokens, mail as unknown as MailService, config);
   });
@@ -108,8 +134,87 @@ describe('AuthService', () => {
 
   it('a quien ya tiene cuenta le escribe en vez de crearla', async () => {
     await service.register(user.email, 'contraseña-larga');
+    await service.settle();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: user.email, subject: 'Ya tienes cuenta en DocUNEx' });
     expect(sent[0]?.text).toContain('https://docunex.example/recuperar');
+  });
+
+  it('con la cuenta sin confirmar, no cambia la contraseña: manda un enlace para elegir otra', async () => {
+    user.emailVerifiedAt = null;
+    const before = user.passwordHash;
+    await service.register(user.email, 'contraseña-del-segundo');
+    await service.settle();
+    expect(user.passwordHash).toBe(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.subject).toBe('Ya se empezó a crear una cuenta con tu correo en DocUNEx');
+    expect(sent[0]?.text).toContain('https://docunex.example/restablecer?token=token');
+  });
+
+  it('el correo se envía sin que la respuesta lo espere, y un fallo solo se registra', async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const failing = {
+      send: async () => {
+        await slow;
+        throw new Error('SMTP caído');
+      },
+    };
+    const users = {
+      findByEmail: async () => user,
+    } as unknown as UsersService;
+    const tokens = { issue: async () => 'token' } as unknown as AuthTokensService;
+    service = new AuthService(users, jwt, tokens, failing as unknown as MailService, config);
+    await service.forgotPassword(user.email); // No espera al envío.
+    release();
+    await expect(service.settle()).resolves.toBeUndefined();
+  });
+
+  describe('confirmar el correo', () => {
+    beforeEach(() => {
+      user.emailVerifiedAt = null;
+    });
+
+    it('con el enlace y la contraseña de la cuenta, la confirma y gasta el enlace', async () => {
+      await expect(service.verifyEmail('token-de-ana', 'contraseña-correcta')).resolves.toEqual({
+        status: 'ok',
+        user: { id: user.id, email: user.email, sessionVersion: 0 },
+      });
+      expect(verified).toEqual([user.id]);
+      expect(validTokens.has('token-de-ana')).toBe(false);
+    });
+
+    it('con otra contraseña no confirma nada y el enlace sigue valiendo', async () => {
+      await expect(service.verifyEmail('token-de-ana', 'la-del-atacante')).resolves.toEqual({
+        status: 'wrong_password',
+      });
+      expect(verified).toEqual([]);
+      expect(validTokens.has('token-de-ana')).toBe(true);
+    });
+
+    it('rechaza enlaces que no existen', async () => {
+      await expect(service.verifyEmail('inventado', 'contraseña-correcta')).resolves.toEqual({
+        status: 'invalid_link',
+      });
+      await expect(service.verificationEmail('inventado')).resolves.toBeNull();
+      await expect(service.verificationEmail('token-de-ana')).resolves.toBe(user.email);
+    });
+  });
+
+  describe('inicio de sesión único', () => {
+    it('vincula la cuenta del mismo correo la primera vez', async () => {
+      await expect(
+        service.loginWithSso({ subject: 'sub-ana', email: user.email }),
+      ).resolves.toMatchObject({ id: user.id });
+      expect(linked).toEqual([{ subject: 'sub-ana', ok: true }]);
+    });
+
+    it('no vuelve a vincular una cuenta ya vinculada a otra identidad', async () => {
+      user.oidcSubject = 'sub-original';
+      await expect(
+        service.loginWithSso({ subject: 'sub-otro', email: user.email }),
+      ).rejects.toMatchObject({ name: 'OidcError', code: 'conflict' });
+      expect(user.oidcSubject).toBe('sub-original');
+    });
   });
 });

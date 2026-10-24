@@ -28,6 +28,7 @@ import {
   type ResetPasswordInput,
   resetPasswordSchema,
   type SessionUser,
+  VERIFY_WRONG_PASSWORD,
   type VerifyEmailInput,
   verifyEmailSchema,
 } from '@docunex/shared';
@@ -67,6 +68,7 @@ export class AuthController {
       sso: this.oidc.enabled ? { label: this.oidc.label, url: '/api/auth/oidc/login' } : null,
       allowedEmailDomains: this.auth.allowedDomains,
       privacyContact: this.config.get('PRIVACY_CONTACT', { infer: true }) ?? null,
+      supportContact: this.config.get('SUPPORT_EMAIL', { infer: true }) ?? null,
     };
   }
 
@@ -78,20 +80,15 @@ export class AuthController {
     @Ip() ip: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<SessionUser> {
-    const failuresByEmail = `login-failures:email:${body.email}`;
-    const failuresByIp = `login-failures:ip:${ip}`;
     this.limiter.consume(`ip:${ip}`, RATE_LIMITS.perIp);
-    this.limiter.assertAvailable(failuresByEmail, RATE_LIMITS.failuresPerEmail);
-    this.limiter.assertAvailable(failuresByIp, RATE_LIMITS.failuresPerIp);
-    this.limiter.consume(`login:email:${body.email}`, RATE_LIMITS.loginPerEmail);
+    this.limiter.beforePasswordAttempt(ip, body.email);
 
     const result = await this.auth.login(body.email, body.password);
     if (result.status === 'invalid') {
-      this.limiter.record(failuresByEmail, RATE_LIMITS.failuresPerEmail);
-      this.limiter.record(failuresByIp, RATE_LIMITS.failuresPerIp);
+      this.limiter.passwordFailed(ip, body.email);
       throw new UnauthorizedException('Correo o contraseña incorrectos');
     }
-    this.limiter.reset(failuresByEmail);
+    this.limiter.passwordSucceeded(ip, body.email);
     if (result.status === 'unverified') {
       throw new ForbiddenException({
         statusCode: 403,
@@ -127,6 +124,10 @@ export class AuthController {
     await this.auth.register(body.email, body.password);
   }
 
+  /**
+   * Confirma el correo con el enlace y la contraseña elegida al registrarse, y abre la sesión. Los
+   * fallos de contraseña cuentan como los del inicio de sesión.
+   */
   @Public()
   @Post('verify-email')
   @HttpCode(200)
@@ -136,9 +137,23 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<SessionUser> {
     this.limiter.consume(`ip:${ip}`, RATE_LIMITS.perIp);
-    const user = await this.auth.verifyEmail(body.token);
-    if (!user) throw new BadRequestException(INVALID_LINK);
-    return this.openSession(res, user);
+    const email = await this.auth.verificationEmail(body.token);
+    if (!email) throw new BadRequestException(INVALID_LINK);
+    this.limiter.beforePasswordAttempt(ip, email);
+
+    const result = await this.auth.verifyEmail(body.token, body.password);
+    if (result.status === 'wrong_password') {
+      this.limiter.passwordFailed(ip, email);
+      throw new BadRequestException({
+        statusCode: 400,
+        message:
+          'Esa no es la contraseña que elegiste al crear la cuenta. ¿No la recuerdas? Restablece la contraseña.',
+        code: VERIFY_WRONG_PASSWORD,
+      });
+    }
+    if (result.status === 'invalid_link') throw new BadRequestException(INVALID_LINK);
+    this.limiter.passwordSucceeded(ip, email);
+    return this.openSession(res, result.user);
   }
 
   @Public()
@@ -191,7 +206,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
     this.limiter.consume(`ip:${ip}`, RATE_LIMITS.perIp);
-    this.limiter.consume(`login:email:${user.email}`, RATE_LIMITS.loginPerEmail);
+    this.limiter.consumePasswordAttempt(ip, user.email);
     const subject = await this.auth.changePassword(user.id, body.currentPassword, body.newPassword);
     await this.openSession(res, subject);
   }

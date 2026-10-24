@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as argon2 from 'argon2';
-import { IsNull, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { User } from './user.entity.js';
 
 @Injectable()
@@ -94,14 +94,6 @@ export class UsersService {
     return rows[0]?.session_version ?? 0;
   }
 
-  /**
-   * Cambia la contraseña de una cuenta sin confirmar (alguien vuelve a registrarse con el correo):
-   * gana el último registro, y solo quien reciba el correo podrá confirmarlo.
-   */
-  async replaceUnverifiedPassword(id: string, passwordHash: string): Promise<void> {
-    await this.users.update({ id, emailVerifiedAt: IsNull() }, { passwordHash });
-  }
-
   async markVerified(id: string): Promise<void> {
     await this.users
       .createQueryBuilder()
@@ -112,15 +104,25 @@ export class UsersService {
   }
 
   /**
-   * Vincula la cuenta con el inicio de sesión único. Si el correo no estaba confirmado, la contraseña
-   * la pudo poner otra persona: se borra (podrá crear otra con «¿Has olvidado tu contraseña?»).
+   * Vincula la cuenta con el inicio de sesión único, salvo que ya lo esté con otra identidad
+   * (devuelve `false`). Si el correo no estaba confirmado, la contraseña la pudo poner otra persona:
+   * se borra (podrá crear otra con «¿Has olvidado tu contraseña?»). Una cuenta confirmada conserva
+   * la suya.
    */
-  async linkSso(user: User, oidcSubject: string): Promise<void> {
-    await this.users.update(user.id, {
-      oidcSubject,
-      emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
-      ...(!user.emailVerifiedAt && { passwordHash: null }),
-    });
+  async linkSso(user: User, oidcSubject: string): Promise<boolean> {
+    const result = await this.users
+      .createQueryBuilder()
+      .update(User)
+      .set({
+        oidcSubject,
+        emailVerifiedAt: () => 'COALESCE(email_verified_at, now())',
+        // En un UPDATE, Postgres evalúa todo con los valores de antes.
+        passwordHash: () => 'CASE WHEN email_verified_at IS NULL THEN NULL ELSE password_hash END',
+      })
+      .where('id = :id', { id: user.id })
+      .andWhere('(oidc_subject IS NULL OR oidc_subject = :oidcSubject)', { oidcSubject })
+      .execute();
+    return (result.affected ?? 0) > 0;
   }
 
   async delete(id: string): Promise<void> {

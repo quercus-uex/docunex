@@ -1,7 +1,8 @@
-import { EMAIL_NOT_VERIFIED } from '@docunex/shared';
+import { EMAIL_NOT_VERIFIED, VERIFY_WRONG_PASSWORD } from '@docunex/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { RateLimitService } from '../src/auth/rate-limit.service.js';
+import { AuthService } from '../src/auth/auth.service.js';
+import { RATE_LIMITS, RateLimitService } from '../src/auth/rate-limit.service.js';
 import { MailService } from '../src/mail/mail.service.js';
 import { UsersService } from '../src/users/users.service.js';
 import { createTestApp, type TestApp } from './support/app.js';
@@ -13,8 +14,12 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
   let mail: MailService;
   const http = () => request(app.getHttpServer());
 
+  /** Los correos se envían sin que la respuesta los espere: espera a que salgan. */
+  const mailSent = () => app.get(AuthService).settle();
+
   /** Último correo enviado a la dirección. */
-  function lastMailTo(to: string) {
+  async function lastMailTo(to: string) {
+    await mailSent();
     const message = mail.outbox.findLast((candidate) => candidate.to === to);
     if (!message) throw new Error(`No hay correos para ${to}`);
     return message;
@@ -28,8 +33,8 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
 
   async function registerAndVerify(email: string, password = PASSWORD) {
     await http().post('/api/auth/register').send({ email, password }).expect(204);
-    const token = tokenFrom(lastMailTo(email).text, '/verificar');
-    await http().post('/api/auth/verify-email').send({ token }).expect(200);
+    const token = tokenFrom((await lastMailTo(email)).text, '/verificar');
+    await http().post('/api/auth/verify-email').send({ token, password }).expect(200);
   }
 
   async function login(email: string, password = PASSWORD) {
@@ -58,6 +63,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       sso: null,
       allowedEmailDomains: ['unex.es', 'alumnos.unex.es'],
       privacyContact: null,
+      supportContact: null,
     });
     await http().get('/api/auth/oidc/login').expect(404);
   });
@@ -89,7 +95,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
         .post('/api/auth/register')
         .send({ email: ' Ana@UNEX.es ', password: PASSWORD })
         .expect(204);
-      const message = lastMailTo('ana@unex.es');
+      const message = await lastMailTo('ana@unex.es');
       expect(message.subject).toBe('Confirma tu correo en DocUNEx');
       expect(message.html).toContain('http://localhost:5173/verificar?token=');
 
@@ -105,17 +111,29 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       expect(refused.body).toMatchObject({ code: EMAIL_NOT_VERIFIED });
       expect(refused.headers['set-cookie']).toBeUndefined();
 
-      // Pide otro enlace: el nuevo vale.
+      // Pide otro enlace: el nuevo vale y el anterior ya no.
+      const first = tokenFrom(message.text, '/verificar');
       await http().post('/api/auth/verify-email/resend').send({ email: 'ana@unex.es' }).expect(204);
-      const token = tokenFrom(lastMailTo('ana@unex.es').text, '/verificar');
+      const token = tokenFrom((await lastMailTo('ana@unex.es')).text, '/verificar');
+      expect(token).not.toBe(first);
+      await http()
+        .post('/api/auth/verify-email')
+        .send({ token: first, password: PASSWORD })
+        .expect(400);
 
       const agent = request.agent(app.getHttpServer());
-      const verified = await agent.post('/api/auth/verify-email').send({ token }).expect(200);
+      const verified = await agent
+        .post('/api/auth/verify-email')
+        .send({ token, password: PASSWORD })
+        .expect(200);
       expect(verified.body).toMatchObject({ email: 'ana@unex.es' });
       await agent.get('/api/auth/me').expect(200);
 
       // El enlace es de un solo uso.
-      const reused = await http().post('/api/auth/verify-email').send({ token }).expect(400);
+      const reused = await http()
+        .post('/api/auth/verify-email')
+        .send({ token, password: PASSWORD })
+        .expect(400);
       expect(reused.body.message).toBe('El enlace no es válido o ha caducado. Pide otro.');
 
       await login('ana@unex.es');
@@ -139,7 +157,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       expect(existing.text).toBe(fresh.text);
 
       // A quien ya tiene cuenta se le recuerda por correo, y su contraseña no cambia.
-      const message = lastMailTo('ana@unex.es');
+      const message = await lastMailTo('ana@unex.es');
       expect(message.subject).toBe('Ya tienes cuenta en DocUNEx');
       expect(message.text).toContain('http://localhost:5173/recuperar');
       await login('ana@unex.es');
@@ -149,22 +167,101 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
         .expect(401);
     });
 
-    it('volver a registrarse sin haber confirmado cambia la contraseña pendiente', async () => {
+    it('confirmar el correo exige la contraseña elegida al registrarse', async () => {
       await http()
         .post('/api/auth/register')
-        .send({ email: 'eva@unex.es', password: 'primera-contraseña' })
+        .send({ email: 'sara@unex.es', password: PASSWORD })
         .expect(204);
+      const token = tokenFrom((await lastMailTo('sara@unex.es')).text, '/verificar');
+
+      // Abrir el enlace (o que lo abra un analizador de correo) no basta.
+      await http().post('/api/auth/verify-email').send({ token }).expect(400);
+      const wrong = await http()
+        .post('/api/auth/verify-email')
+        .send({ token, password: 'no-es-la-mia' })
+        .expect(400);
+      expect(wrong.body).toMatchObject({ code: VERIFY_WRONG_PASSWORD });
+      expect(wrong.body.message).toContain('Restablece la contraseña');
+      expect(wrong.headers['set-cookie']).toBeUndefined();
+
+      // El enlace sigue valiendo con la contraseña correcta.
+      await http().post('/api/auth/verify-email').send({ token, password: PASSWORD }).expect(200);
+      await login('sara@unex.es');
+    });
+
+    it('nadie se queda una cuenta registrando antes el correo de otra persona', async () => {
+      // El atacante registra el correo de Eva con su contraseña.
       await http()
         .post('/api/auth/register')
-        .send({ email: 'eva@unex.es', password: 'segunda-contraseña' })
+        .send({ email: 'eva@unex.es', password: 'contraseña-del-atacante' })
         .expect(204);
-      const token = tokenFrom(lastMailTo('eva@unex.es').text, '/verificar');
-      await http().post('/api/auth/verify-email').send({ token }).expect(200);
-      await login('eva@unex.es', 'segunda-contraseña');
+      const attackerLink = tokenFrom((await lastMailTo('eva@unex.es')).text, '/verificar');
+
+      // Eva se registra después: su contraseña no sustituye a la pendiente, y la respuesta es la de
+      // siempre.
+      const again = await http()
+        .post('/api/auth/register')
+        .send({ email: 'eva@unex.es', password: 'contraseña-de-eva' })
+        .expect(204);
+      expect(again.text).toBe('');
+      const notice = await lastMailTo('eva@unex.es');
+      expect(notice.subject).toBe('Ya se empezó a crear una cuenta con tu correo en DocUNEx');
       await http()
         .post('/api/auth/login')
-        .send({ email: 'eva@unex.es', password: 'primera-contraseña' })
+        .send({ email: 'eva@unex.es', password: 'contraseña-de-eva' })
         .expect(401);
+
+      // Eva abre el primer enlace: con su contraseña no confirma la cuenta del atacante.
+      await http()
+        .post('/api/auth/verify-email')
+        .send({ token: attackerLink, password: 'contraseña-de-eva' })
+        .expect(400);
+
+      // Con el enlace del aviso elige su contraseña: confirma el correo y el atacante queda fuera.
+      const resetToken = tokenFrom(notice.text, '/restablecer');
+      const eva = request.agent(app.getHttpServer());
+      await eva
+        .post('/api/auth/password/reset')
+        .send({ token: resetToken, password: 'contraseña-de-eva' })
+        .expect(200);
+      await eva.get('/api/auth/me').expect(200);
+      await login('eva@unex.es', 'contraseña-de-eva');
+      await http()
+        .post('/api/auth/login')
+        .send({ email: 'eva@unex.es', password: 'contraseña-del-atacante' })
+        .expect(401);
+      // Y el enlace de confirmación del atacante ya no le sirve.
+      await http()
+        .post('/api/auth/verify-email')
+        .send({ token: attackerLink, password: 'contraseña-del-atacante' })
+        .expect(400);
+    });
+
+    it('los fallos de contraseña al confirmar cuentan para el límite de intentos', async () => {
+      await http()
+        .post('/api/auth/register')
+        .send({ email: 'leo@unex.es', password: PASSWORD })
+        .expect(204);
+      const token = tokenFrom((await lastMailTo('leo@unex.es')).text, '/verificar');
+      const limiter = app.get(RateLimitService);
+      let time = Date.now();
+      limiter.now = () => time;
+      try {
+        for (let i = 0; i < RATE_LIMITS.failuresPerIpEmail.limit; i++) {
+          await http()
+            .post('/api/auth/verify-email')
+            .send({ token, password: `intento-${i}` })
+            .expect(400);
+          time += 15_000;
+        }
+        await http().post('/api/auth/verify-email').send({ token, password: PASSWORD }).expect(429);
+        await http()
+          .post('/api/auth/login')
+          .send({ email: 'leo@unex.es', password: PASSWORD })
+          .expect(429);
+      } finally {
+        limiter.now = Date.now;
+      }
     });
 
     it('los usuarios creados desde la consola ya están confirmados', async () => {
@@ -189,6 +286,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
         .send({ email: 'rosa@unex.es' })
         .expect(204);
       expect(unknown.text).toBe(known.text);
+      await mailSent();
       expect(mail.outbox.map((message) => message.to)).toEqual(['rosa@unex.es']);
       expect(mail.outbox[0]?.subject).toBe('Recupera tu contraseña de DocUNEx');
     });
@@ -197,7 +295,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       const laptop = await login('rosa@unex.es');
       const phone = await login('rosa@unex.es');
       await http().post('/api/auth/password/forgot').send({ email: 'rosa@unex.es' }).expect(204);
-      const token = tokenFrom(lastMailTo('rosa@unex.es').text, '/restablecer');
+      const token = tokenFrom((await lastMailTo('rosa@unex.es')).text, '/restablecer');
 
       await http().post('/api/auth/password/reset').send({ token, password: 'corta' }).expect(400);
 
@@ -264,7 +362,9 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
         .expect(204);
       await current.get('/api/auth/me').expect(200);
       await other.get('/api/auth/me').expect(401);
-      expect(lastMailTo('pepe@unex.es').subject).toBe('Tu contraseña de DocUNEx ha cambiado');
+      expect((await lastMailTo('pepe@unex.es')).subject).toBe(
+        'Tu contraseña de DocUNEx ha cambiado',
+      );
       await login('pepe@unex.es', 'contraseña-nueva-de-pepe');
     });
   });
@@ -279,7 +379,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       app.get(RateLimitService).now = Date.now;
     });
 
-    it('responde 429 al sexto intento en un minuto con el mismo correo', async () => {
+    it('responde 429 al sexto intento en un minuto con el mismo correo desde la misma IP', async () => {
       for (let i = 0; i < 5; i++) {
         await http()
           .post('/api/auth/login')
@@ -293,7 +393,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
       expect(body.message).toBe('Demasiados intentos. Espera un minuto y vuelve a probar.');
     });
 
-    it('bloquea el correo tras muchos fallos seguidos, aunque pase el minuto', async () => {
+    it('bloquea el correo desde esa IP tras muchos fallos seguidos, aunque pase el minuto', async () => {
       const limiter = app.get(RateLimitService);
       let time = Date.now();
       limiter.now = () => time;
@@ -312,6 +412,9 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
         .send({ email: 'marta@unex.es', password: PASSWORD })
         .expect(429);
       expect(body.message).toMatch(/^Demasiados intentos\. Espera \d+ minutos/);
+      // Otra persona desde la misma IP (NAT del campus) sí puede entrar.
+      await registerAndVerify('nat@unex.es');
+      await login('nat@unex.es');
       // Pasado el bloqueo, vuelve a entrar.
       time += 15 * 60_000;
       await http()
@@ -338,7 +441,7 @@ describe('Cuentas: registro, confirmación y contraseñas (e2e)', () => {
     it('limita las peticiones desde una misma IP', async () => {
       app.get(RateLimitService).clear();
       let last = 0;
-      for (let i = 0; i < 61; i++) {
+      for (let i = 0; i <= RATE_LIMITS.perIp.limit; i++) {
         const response = await http()
           .post('/api/auth/password/reset')
           .send({ token: 'inventado', password: 'contraseña-cualquiera' });

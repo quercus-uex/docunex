@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'node:crypto';
-import { LessThan, Repository } from 'typeorm';
+import { LessThan, MoreThan, Repository } from 'typeorm';
 import { AuthToken, type AuthTokenPurpose } from './auth-token.entity.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -21,10 +21,14 @@ function hashToken(token: string): string {
 export class AuthTokensService {
   constructor(@InjectRepository(AuthToken) private readonly tokens: Repository<AuthToken>) {}
 
-  /** Crea un token y devuelve su valor en claro (el que va en el enlace). */
+  /**
+   * Crea un token y devuelve su valor en claro (el que va en el enlace). Los enlaces anteriores del
+   * mismo tipo para ese usuario dejan de valer: solo sirve el último que se ha enviado.
+   */
   async issue(userId: string, purpose: AuthTokenPurpose): Promise<string> {
     // De paso, limpia los vencidos.
     await this.tokens.delete({ expiresAt: LessThan(new Date()) });
+    await this.tokens.delete({ userId, purpose });
     const token = randomBytes(32).toString('base64url');
     await this.tokens.insert({
       userId,
@@ -33,6 +37,16 @@ export class AuthTokensService {
       expiresAt: new Date(Date.now() + TOKEN_TTL_MS[purpose]),
     });
     return token;
+  }
+
+  /** Usuario del token si es válido, sin gastarlo. */
+  async peek(token: string, purpose: AuthTokenPurpose): Promise<string | null> {
+    const found = await this.tokens.findOneBy({
+      tokenHash: hashToken(token),
+      purpose,
+      expiresAt: MoreThan(new Date()),
+    });
+    return found?.userId ?? null;
   }
 
   /**

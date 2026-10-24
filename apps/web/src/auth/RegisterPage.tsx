@@ -40,7 +40,7 @@ export function RegisterPage() {
     return (
       <CheckYourEmail
         email={sentTo}
-        text="te hemos enviado un enlace para confirmarlo y terminar de crear la cuenta. Vale 24 horas."
+        text="te hemos enviado un enlace para confirmarlo y terminar de crear la cuenta (te pediremos la contraseña que acabas de elegir). Vale 24 horas."
       />
     );
   }

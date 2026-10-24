@@ -41,7 +41,14 @@ export type EmailOnlyInput = z.infer<typeof emailOnlySchema>;
 /** Token de un enlace enviado por correo. */
 export const tokenSchema = z.string().trim().min(1, 'Falta el código del enlace').max(200);
 
-export const verifyEmailSchema = z.object({ token: tokenSchema });
+/**
+ * Confirmación del correo: el enlace (prueba que se lee el buzón) y la contraseña elegida al crear la
+ * cuenta (prueba que quien confirma es quien la creó).
+ */
+export const verifyEmailSchema = z.object({
+  token: tokenSchema,
+  password: z.string().min(1, 'Introduce la contraseña').max(PASSWORD_MAX_LENGTH),
+});
 
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 
@@ -93,10 +100,15 @@ export interface AuthProvidersDto {
   allowedEmailDomains: string[];
   /** Correo de contacto para la privacidad, si se ha configurado. */
   privacyContact: string | null;
+  /** Correo de soporte (`SUPPORT_EMAIL`), para quien no puede entrar; si se ha configurado. */
+  supportContact: string | null;
 }
 
 /** Código de error del login cuando el correo aún no se ha confirmado. */
 export const EMAIL_NOT_VERIFIED = 'email_not_verified';
+
+/** Código de error al confirmar el correo con una contraseña que no es la de la cuenta. */
+export const VERIFY_WRONG_PASSWORD = 'verify_wrong_password';
 
 /** Lista de dominios separada por comas, normalizada (`"UNEX.es, alumnos.unex.es"`). */
 export function parseEmailDomains(list: string): string[] {

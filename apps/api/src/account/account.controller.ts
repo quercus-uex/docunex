@@ -63,7 +63,7 @@ export class AccountController {
   ): Promise<void> {
     // La confirmación es la contraseña: mismo límite que el inicio de sesión.
     this.limiter.consume(`ip:${ip}`, RATE_LIMITS.perIp);
-    this.limiter.consume(`login:email:${user.email}`, RATE_LIMITS.loginPerEmail);
+    this.limiter.consumePasswordAttempt(ip, user.email);
     await this.account.delete(user.id, body.confirmation);
     clearSessionCookie(res, this.config);
   }

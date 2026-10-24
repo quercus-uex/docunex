@@ -49,7 +49,7 @@ export function verifyEmailMail(url: string): Template {
     'Confirma tu correo en DocUNEx',
     [
       'Hola:',
-      'Para terminar de crear tu cuenta en DocUNEx, confirma tu correo. El enlace vale 24 horas.',
+      'Para terminar de crear tu cuenta en DocUNEx, confirma tu correo. Te pediremos la contraseña que elegiste al registrarte. El enlace vale 24 horas.',
     ],
     { label: 'Confirmar el correo', url },
     NOT_YOU,
@@ -67,6 +67,25 @@ export function alreadyRegisteredMail(loginUrl: string, recoverUrl: string): Tem
     ],
     { label: 'Recuperar la contraseña', url: recoverUrl },
     NOT_YOU,
+  );
+}
+
+/**
+ * A quien intenta registrarse con un correo cuya cuenta aún está sin confirmar. No se cambia la
+ * contraseña pendiente (la pudo poner otra persona): se ofrece elegir una nueva con el enlace, que
+ * además confirma el correo.
+ */
+export function pendingAccountMail(resetUrl: string, loginUrl: string): Template {
+  return compose(
+    'Ya se empezó a crear una cuenta con tu correo en DocUNEx',
+    [
+      'Hola:',
+      'Alguien (quizá tú) ya había empezado a crear una cuenta en DocUNEx con este correo, pero aún no se ha confirmado. No hemos cambiado nada.',
+      `Si fuiste tú y recuerdas la contraseña que elegiste entonces, entra en ${loginUrl} y pide otro enlace de confirmación.`,
+      'Si no la recuerdas, o no fuiste tú, elige una contraseña nueva con este enlace: confirma tu correo y la cuenta queda solo con la contraseña que elijas. Vale una hora.',
+    ],
+    { label: 'Elegir una contraseña', url: resetUrl },
+    'Si no quieres una cuenta en DocUNEx, puedes ignorar este correo: sin confirmar, nadie puede usarla.',
   );
 }
 

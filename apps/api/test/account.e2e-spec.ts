@@ -340,6 +340,15 @@ describe('Tu cuenta: exportar y borrar (e2e)', () => {
       await loginAs(app, 'rosa@unex.es');
     });
 
+    it('no vuelve a vincular una cuenta ya vinculada a otra identidad de la UEx', async () => {
+      await expect(
+        app.get(AuthService).loginWithSso({ subject: 'sub-intruso', email: 'rosa@unex.es' }),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      // Sigue vinculada a la suya.
+      const session = await ssoAgent('sub-rosa', 'rosa@unex.es');
+      await session.get('/api/account').expect(200);
+    });
+
     it('al vincular una cuenta sin confirmar, descarta la contraseña que pudo poner otro', async () => {
       await request(app.getHttpServer())
         .post('/api/auth/register')

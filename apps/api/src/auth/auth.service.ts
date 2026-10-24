@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { formatEmailDomains, isEmailDomainAllowed, type SessionUser } from '@docunex/shared';
@@ -8,6 +8,7 @@ import { isUniqueViolation } from '../common/database-errors.js';
 import {
   alreadyRegisteredMail,
   passwordChangedMail,
+  pendingAccountMail,
   resetPasswordMail,
   verifyEmailMail,
 } from '../mail/mail-templates.js';
@@ -15,6 +16,7 @@ import { MailService } from '../mail/mail.service.js';
 import type { User } from '../users/user.entity.js';
 import { UsersService } from '../users/users.service.js';
 import { AuthTokensService } from './auth-tokens.service.js';
+import { OidcError } from './oidc.service.js';
 
 interface SessionPayload {
   sub: string;
@@ -29,6 +31,11 @@ export type SessionSubject = SessionUser & { sessionVersion: number };
 export type LoginResult =
   { status: 'ok'; user: SessionSubject } | { status: 'invalid' } | { status: 'unverified' };
 
+export type VerifyEmailResult =
+  | { status: 'ok'; user: SessionSubject }
+  | { status: 'invalid_link' }
+  | { status: 'wrong_password' };
+
 /** Identidad que devuelve el proveedor de inicio de sesión único, ya comprobada. */
 export interface SsoIdentity {
   subject: string;
@@ -40,10 +47,12 @@ function toSubject(user: Pick<User, 'id' | 'email' | 'sessionVersion'>): Session
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleDestroy {
   private readonly logger = new Logger(AuthService.name);
   // Para que un correo inexistente tarde lo mismo que una contraseña incorrecta.
   private dummyHash?: Promise<string>;
+  /** Envíos de correo en curso que la respuesta no espera (ver `inBackground`). */
+  private readonly background = new Set<Promise<void>>();
 
   constructor(
     private readonly users: UsersService,
@@ -61,6 +70,26 @@ export class AuthService {
   private link(path: string, token?: string): string {
     const base = this.config.get('APP_URL', { infer: true });
     return token ? `${base}${path}?token=${encodeURIComponent(token)}` : `${base}${path}`;
+  }
+
+  /**
+   * Hace el trabajo sin que la respuesta lo espere, para que lo que tarda (crear un token, hablar con
+   * el servidor de correo) no revele si la cuenta existe. Los errores se registran.
+   */
+  private inBackground(what: string, task: () => Promise<void>): void {
+    const promise: Promise<void> = task()
+      .catch((error: unknown) => this.logger.error(`${what}: ${String(error)}`))
+      .finally(() => this.background.delete(promise));
+    this.background.add(promise);
+  }
+
+  /** Espera a que acaben los envíos en segundo plano (pruebas y apagado). */
+  async settle(): Promise<void> {
+    while (this.background.size > 0) await Promise.all(this.background);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.settle();
   }
 
   private async verifyAgainstDummy(password: string): Promise<void> {
@@ -104,8 +133,9 @@ export class AuthService {
   }
 
   /**
-   * Alta con correo y contraseña. La respuesta es la misma exista o no el correo: si ya tiene
-   * cuenta, se le escribe para recordárselo.
+   * Alta con correo y contraseña. La respuesta es la misma exista o no el correo (y tarda lo mismo:
+   * los correos se envían en segundo plano). Si ya tiene cuenta, se le escribe; si la cuenta está sin
+   * confirmar, no se toca su contraseña (la pudo poner otra persona para quedarse la cuenta).
    */
   async register(email: string, password: string): Promise<void> {
     if (!isEmailDomainAllowed(email, this.allowedDomains)) {
@@ -125,7 +155,7 @@ export class AuthService {
     if (!existing) {
       try {
         const user = await this.users.createUnverified(email, passwordHash);
-        await this.sendVerification(user.id, email);
+        this.inBackground('Correo de confirmación', () => this.sendVerification(user.id, email));
         return;
       } catch (error) {
         // Otra petición lo ha creado a la vez.
@@ -134,22 +164,36 @@ export class AuthService {
         if (!existing) throw error;
       }
     }
-    if (existing.emailVerifiedAt) {
+    const account = existing;
+    this.inBackground('Aviso de registro repetido', () => this.notifyExistingAccount(account));
+  }
+
+  /**
+   * A quien se registra con un correo que ya tiene cuenta. Si está confirmada, se le recuerda cómo
+   * entrar. Si no, se le manda un enlace para elegir contraseña (que confirma el correo): quien abrió
+   * la cuenta pudo ser otra persona, y confirmar exige saber su contraseña.
+   */
+  private async notifyExistingAccount(user: User): Promise<void> {
+    if (user.emailVerifiedAt) {
       await this.mail.send({
-        to: email,
+        to: user.email,
         ...alreadyRegisteredMail(this.link('/login'), this.link('/recuperar')),
       });
       return;
     }
-    // Cuenta sin confirmar: gana el último registro; solo quien lea el correo podrá confirmarla.
-    await this.users.replaceUnverifiedPassword(existing.id, passwordHash);
-    await this.sendVerification(existing.id, email);
+    const token = await this.tokens.issue(user.id, 'reset_password');
+    await this.mail.send({
+      to: user.email,
+      ...pendingAccountMail(this.link('/restablecer', token), this.link('/login')),
+    });
   }
 
   /** Reenvía el enlace de confirmación si la cuenta existe y no está confirmada. */
   async resendVerification(email: string): Promise<void> {
     const user = await this.users.findByEmail(email);
-    if (user && !user.emailVerifiedAt) await this.sendVerification(user.id, email);
+    if (user && !user.emailVerifiedAt) {
+      this.inBackground('Correo de confirmación', () => this.sendVerification(user.id, email));
+    }
   }
 
   private async sendVerification(userId: string, email: string): Promise<void> {
@@ -157,21 +201,43 @@ export class AuthService {
     await this.mail.send({ to: email, ...verifyEmailMail(this.link('/verificar', token)) });
   }
 
-  /** Confirma el correo con el enlace. Devuelve el usuario para abrirle la sesión. */
-  async verifyEmail(token: string): Promise<SessionSubject | null> {
-    const userId = await this.tokens.consume(token, 'verify_email');
+  /** Correo de la cuenta de un enlace de confirmación válido, sin gastarlo (límite de intentos). */
+  async verificationEmail(token: string): Promise<string | null> {
+    const userId = await this.tokens.peek(token, 'verify_email');
     if (!userId) return null;
-    await this.users.markVerified(userId);
-    const user = await this.users.findById(userId);
-    return user ? toSubject(user) : null;
+    return (await this.users.findById(userId))?.email ?? null;
   }
 
-  /** Envía el enlace para elegir otra contraseña, si la cuenta existe. */
+  /**
+   * Confirma el correo con el enlace y la contraseña elegida al registrarse: el enlace prueba que se
+   * lee el buzón y la contraseña, que quien confirma es quien creó la cuenta (si no, alguien podría
+   * registrar un correo ajeno y esperar a que su titular abra el enlace). Con la contraseña mal, el
+   * enlace sigue valiendo. Devuelve el usuario para abrirle la sesión.
+   */
+  async verifyEmail(token: string, password: string): Promise<VerifyEmailResult> {
+    const userId = await this.tokens.peek(token, 'verify_email');
+    const user = userId ? await this.users.findByIdWithPassword(userId) : null;
+    // Sin contraseña (vinculada después con la cuenta de la UEx) ya no hay nada que confirmar.
+    if (!user?.passwordHash) return { status: 'invalid_link' };
+    if (!(await argon2.verify(user.passwordHash, password))) return { status: 'wrong_password' };
+    if ((await this.tokens.consume(token, 'verify_email')) !== user.id) {
+      return { status: 'invalid_link' };
+    }
+    await this.users.markVerified(user.id);
+    return { status: 'ok', user: toSubject(user) };
+  }
+
+  /**
+   * Envía el enlace para elegir otra contraseña, si la cuenta existe. En segundo plano, para que el
+   * tiempo de respuesta no revele si existe.
+   */
   async forgotPassword(email: string): Promise<void> {
     const user = await this.users.findByEmail(email);
     if (!user) return;
-    const token = await this.tokens.issue(user.id, 'reset_password');
-    await this.mail.send({ to: email, ...resetPasswordMail(this.link('/restablecer', token)) });
+    this.inBackground('Correo de recuperación', async () => {
+      const token = await this.tokens.issue(user.id, 'reset_password');
+      await this.mail.send({ to: email, ...resetPasswordMail(this.link('/restablecer', token)) });
+    });
   }
 
   /**
@@ -214,14 +280,20 @@ export class AuthService {
 
   /**
    * Inicio de sesión único: busca la cuenta vinculada, o la del mismo correo (y la vincula), o la
-   * crea. El correo ya viene confirmado y en un dominio permitido.
+   * crea. El correo ya viene confirmado y en un dominio permitido. Si la cuenta del correo ya está
+   * vinculada a otra identidad, no se cambia: lo tiene que revisar soporte.
    */
   async loginWithSso(identity: SsoIdentity): Promise<SessionSubject> {
     const linked = await this.users.findByOidcSubject(identity.subject);
     if (linked) return toSubject(linked);
     const byEmail = await this.users.findByEmail(identity.email);
     if (byEmail) {
-      await this.users.linkSso(byEmail, identity.subject);
+      if (!(await this.users.linkSso(byEmail, identity.subject))) {
+        this.logger.warn(
+          `Inicio de sesión único rechazado: la cuenta ${identity.email} ya está vinculada a otra identidad`,
+        );
+        throw new OidcError('conflict', 'La cuenta ya está vinculada a otra identidad');
+      }
       this.logger.log(`Cuenta ${identity.email} vinculada con el inicio de sesión único`);
       return toSubject(byEmail);
     }
