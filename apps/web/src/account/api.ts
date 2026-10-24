@@ -1,7 +1,7 @@
 import type { AccountDto, ChangePasswordInput, DeleteAccountInput } from '@docunex/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { sessionQueryKey } from '../auth/session';
+import { endSession } from '../auth/session';
 
 /** Descarga de todos los datos (ZIP). Es un enlace normal: el navegador gestiona la descarga. */
 export const ACCOUNT_EXPORT_URL = '/api/account/export';
@@ -23,9 +23,6 @@ export function useDeleteAccount() {
   return useMutation({
     mutationFn: (input: DeleteAccountInput) =>
       api<void>('/account', { method: 'DELETE', json: input }),
-    onSuccess: () => {
-      queryClient.removeQueries();
-      queryClient.setQueryData(sessionQueryKey, null);
-    },
+    onSuccess: () => endSession(queryClient),
   });
 }

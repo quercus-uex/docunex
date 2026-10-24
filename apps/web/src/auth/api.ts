@@ -9,7 +9,7 @@ import {
 } from '@docunex/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api/client';
-import { sessionQueryKey } from './session';
+import { startSession } from './session';
 
 /** Cómo se puede entrar (contraseña, cuenta de la UEx) y datos públicos de la instalación. */
 export function useProviders() {
@@ -56,7 +56,7 @@ export function useVerifyEmail() {
   return useMutation({
     mutationFn: (input: VerifyEmailInput) =>
       api<SessionUser>('/auth/verify-email', { method: 'POST', json: input }),
-    onSuccess: (user) => queryClient.setQueryData(sessionQueryKey, user),
+    onSuccess: (user) => startSession(queryClient, user),
   });
 }
 
@@ -66,6 +66,6 @@ export function useResetPassword() {
   return useMutation({
     mutationFn: (input: ResetPasswordInput) =>
       api<SessionUser>('/auth/password/reset', { method: 'POST', json: input }),
-    onSuccess: (user) => queryClient.setQueryData(sessionQueryKey, user),
+    onSuccess: (user) => startSession(queryClient, user),
   });
 }
