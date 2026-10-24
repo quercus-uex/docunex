@@ -48,7 +48,7 @@ export function LoginPage() {
                 DocUNEx
               </Title>
               <Text c="dimmed" ta="center">
-                Expedientes de plazas PCI de la Universidad de Extremadura
+                Trámites del personal investigador de la Universidad de Extremadura
               </Text>
             </Stack>
             {login.error && (

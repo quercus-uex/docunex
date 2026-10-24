@@ -19,7 +19,7 @@ function useInvalidatePositions() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: positionsKey });
-    void queryClient.invalidateQueries({ queryKey: ['applications'] });
+    void queryClient.invalidateQueries({ queryKey: ['procedures'] });
   };
 }
 

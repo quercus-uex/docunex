@@ -1,9 +1,12 @@
 import {
+  CONTRACT_SLOT_INFO,
+  type ContractSlot,
   cvSectionHeading,
+  DOCUMENT_KIND_GROUPS,
   DOCUMENT_KIND_LABELS,
-  DOCUMENT_KINDS,
   type DocumentDto,
-  type DocumentKind,
+  PROCEDURE_KIND_INFO,
+  type ProcedureKind,
 } from '@docunex/shared';
 import {
   ActionIcon,
@@ -13,14 +16,14 @@ import {
   Button,
   Center,
   Checkbox,
+  Chip,
   Group,
   Loader,
   Menu,
   Modal,
+  Paper,
   Popover,
-  Select,
   Stack,
-  Table,
   Text,
   TextInput,
   Title,
@@ -32,13 +35,15 @@ import {
   IconEdit,
   IconExternalLink,
   IconFile,
+  IconFileText,
+  IconInfoCircle,
   IconRefresh,
   IconSearch,
   IconTrash,
 } from '@tabler/icons-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
-import { formatBytes, formatIsoDate } from '../utils/format';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { formatIsoDate } from '../utils/format';
 import {
   documentFileUrl,
   useDeleteDocument,
@@ -48,72 +53,111 @@ import {
 } from './api';
 import { DocumentEditModal } from './DocumentEditModal';
 import { DocumentStatusBadge } from './DocumentStatusBadge';
+import { documentsToReview } from './kinds';
+import { SuggestionReview } from './SuggestionReview';
 import { UploadDropzone } from './UploadDropzone';
 
-const KIND_OPTIONS = DOCUMENT_KINDS.map((kind) => ({
-  value: kind,
-  label: DOCUMENT_KIND_LABELS[kind],
-}));
+/** Valor del chip «Todos» en el filtro por grupo de tipos. */
+const ALL = 'all';
 
 export function DocumentsPage() {
   const [search, setSearch] = useState('');
   const [q] = useDebouncedValue(search.trim(), 300);
-  const [kind, setKind] = useState<DocumentKind | null>(null);
+  const [group, setGroup] = useState(ALL);
   const [unused, setUnused] = useState(false);
+  // Todos los documentos: para el panel de revisión, los contadores y las versiones.
+  const { data: all = [] } = useDocuments();
   const {
     data: documents,
     isPending,
     error,
-  } = useDocuments({
-    q,
-    kind: kind ?? undefined,
-    unused,
-  });
+  } = useDocuments({ q: q || undefined, unused: unused || undefined });
   const [editing, setEditing] = useState<DocumentDto | null>(null);
   const [deleting, setDeleting] = useState<DocumentDto | null>(null);
-  const filtered = q !== '' || kind !== null || unused;
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const { hash } = useLocation();
+
+  const groupKinds = DOCUMENT_KIND_GROUPS.find((item) => item.label === group)?.kinds;
+  const shown = (documents ?? []).filter(
+    (document) => !groupKinds || groupKinds.includes(document.kind),
+  );
+  const filtered = q !== '' || group !== ALL || unused;
+  const toReview = documentsToReview(all);
+  const byId = new Map(all.map((document) => [document.id, document]));
+  const hasAuthentic = all.some(
+    (document) => document.authenticity === 'signature' || document.authenticity === 'code',
+  );
+
+  // Desde la notificación de sugerencias se llega con `#revisar`.
+  const reviewReady = toReview.length > 0;
+  useEffect(() => {
+    if (hash === '#revisar' && reviewReady) {
+      window.document.getElementById('revisar')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [hash, reviewReady]);
+
+  // Lleva a otro documento de la lista (p. ej., la versión más reciente) y lo resalta.
+  const showDocument = (id: string) => {
+    setSearch('');
+    setGroup(ALL);
+    setUnused(false);
+    setHighlight(id);
+  };
+  useEffect(() => {
+    if (!highlight) return;
+    const element = window.document.getElementById(`documento-${highlight}`);
+    element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    element?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setHighlight(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [highlight, shown.length]);
 
   return (
     <Stack>
-      <Title order={2}>Documentos</Title>
-      <Text c="dimmed" maw={960}>
-        Aquí están todos tus documentos acreditativos. Cada uno se convierte a PDF para poder
-        incluirlo en el expediente. Súbelos una sola vez: después los vincularás a tus méritos y los
-        reutilizarás en todas las solicitudes.
-      </Text>
+      <Stack gap={4}>
+        <Title order={2}>Documentos</Title>
+        <Text c="dimmed" maw={760}>
+          Súbelos una sola vez y reutilízalos en tus méritos y en todos tus trámites. Cada uno se
+          convierte a PDF.
+        </Text>
+      </Stack>
 
       <UploadDropzone />
 
-      <Alert variant="light" color="gray">
-        Al combinar los justificantes en el PDF único del expediente, las firmas digitales
-        incrustadas en ellos dejan de poder verificarse. Los códigos de verificación (CSV) impresos
-        en las páginas se conservan.
-      </Alert>
+      <SuggestionReview documents={toReview} onEdit={setEditing} />
 
-      <Group>
-        <TextInput
-          placeholder="Buscar por nombre"
-          leftSection={<IconSearch size={16} />}
-          value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
-          w={{ base: '100%', xs: 320 }}
-          aria-label="Buscar documentos por nombre"
-        />
-        <Select
-          placeholder="Todos los tipos"
-          data={KIND_OPTIONS}
-          value={kind}
-          onChange={(value) => setKind(value as DocumentKind | null)}
-          clearable
-          w={{ base: '100%', xs: 280 }}
-          aria-label="Filtrar por tipo de documento"
-        />
-        <Checkbox
-          label="Solo sin uso"
-          checked={unused}
-          onChange={(event) => setUnused(event.currentTarget.checked)}
-        />
-      </Group>
+      <Stack gap="sm">
+        <Group gap="sm">
+          <TextInput
+            placeholder="Buscar por nombre"
+            leftSection={<IconSearch size={16} />}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            w={{ base: '100%', xs: 320 }}
+            aria-label="Buscar documentos por nombre"
+          />
+          <Checkbox
+            label="Solo sin uso"
+            checked={unused}
+            onChange={(event) => setUnused(event.currentTarget.checked)}
+          />
+        </Group>
+        <Chip.Group value={group} onChange={(value) => setGroup(value)}>
+          <Group gap="xs" role="group" aria-label="Filtrar por tipo de documento">
+            <Chip value={ALL} variant="light">
+              Todos ({all.length})
+            </Chip>
+            {DOCUMENT_KIND_GROUPS.map((item) => {
+              const count = all.filter((document) => item.kinds.includes(document.kind)).length;
+              return (
+                <Chip key={item.label} value={item.label} variant="light">
+                  {item.label} ({count})
+                </Chip>
+              );
+            })}
+          </Group>
+        </Chip.Group>
+      </Stack>
 
       {error && (
         <Alert color="red" title="No se pudieron cargar los documentos">
@@ -124,39 +168,43 @@ export function DocumentsPage() {
         <Center py="xl">
           <Loader />
         </Center>
-      ) : documents && documents.length > 0 ? (
-        <Table.ScrollContainer minWidth={860}>
-          <Table highlightOnHover verticalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Nombre</Table.Th>
-                <Table.Th>Tipo</Table.Th>
-                <Table.Th>Estado</Table.Th>
-                <Table.Th>Uso</Table.Th>
-                <Table.Th ta="right">Páginas</Table.Th>
-                <Table.Th ta="right">Tamaño</Table.Th>
-                <Table.Th>Emisión</Table.Th>
-                <Table.Th w={48} />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {documents.map((document) => (
-                <DocumentRow
-                  key={document.id}
-                  document={document}
-                  onEdit={() => setEditing(document)}
-                  onDelete={() => setDeleting(document)}
-                />
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+      ) : shown.length > 0 ? (
+        <Stack gap="xs" component="ul" p={0} m={0} style={{ listStyle: 'none' }}>
+          {shown.map((document) => (
+            <DocumentItem
+              key={document.id}
+              document={document}
+              newer={document.newerVersionId ? byId.get(document.newerVersionId) : undefined}
+              highlighted={highlight === document.id}
+              onEdit={() => setEditing(document)}
+              onDelete={() => setDeleting(document)}
+              onShowDocument={showDocument}
+            />
+          ))}
+        </Stack>
       ) : (
         <Text c="dimmed" py="lg">
           {filtered
             ? 'Ningún documento coincide con el filtro.'
-            : 'Todavía no has subido documentos.'}
+            : 'Todavía no has subido documentos. Empieza por tu DNI, tu título y tu vida laboral.'}
         </Text>
+      )}
+
+      {hasAuthentic && (
+        <Group gap="xs" wrap="nowrap" align="flex-start">
+          <IconInfoCircle
+            size={18}
+            style={{ flexShrink: 0, marginTop: 2 }}
+            color="var(--mantine-color-dimmed)"
+            aria-hidden
+          />
+          <Text size="sm" c="dimmed" maw={900}>
+            Los documentos con «Firma electrónica» o «Con CSV» son originales electrónicos. En la
+            formalización del contrato se entregan tal cual. En la solicitud de plaza se combinan en
+            un único PDF: la firma incrustada deja de poder verificarse, pero el código de
+            verificación (CSV) impreso se conserva.
+          </Text>
+        </Group>
       )}
 
       <DocumentEditModal document={editing} onClose={() => setEditing(null)} />
@@ -165,50 +213,103 @@ export function DocumentsPage() {
   );
 }
 
-function DocumentRow({
+function DocumentItem({
   document,
+  newer,
+  highlighted,
   onEdit,
   onDelete,
+  onShowDocument,
 }: {
   document: DocumentDto;
+  newer: DocumentDto | undefined;
+  highlighted: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onShowDocument: (id: string) => void;
 }) {
   const reprocess = useReprocessDocument();
   const ready = document.status === 'ready';
+  const inUse =
+    document.usage.merits > 0 || document.usage.procedures > 0 || document.usage.idDocument;
 
   return (
-    <Table.Tr>
-      <Table.Td>
-        {ready ? (
-          <Anchor href={documentFileUrl(document.id)} target="_blank" fw={500}>
-            {document.name}
-          </Anchor>
-        ) : (
-          <Text fw={500}>{document.name}</Text>
-        )}
-        {document.originalFilename !==
-          `${document.name}${extensionOf(document.originalFilename)}` && (
-          <Text size="xs" c="dimmed">
-            {document.originalFilename}
-          </Text>
-        )}
-      </Table.Td>
-      <Table.Td>
-        <Badge variant="outline" color="gray">
-          {DOCUMENT_KIND_LABELS[document.kind]}
-        </Badge>
-      </Table.Td>
-      <Table.Td>
-        <DocumentStatusBadge document={document} />
-      </Table.Td>
-      <Table.Td>
-        <UsageCell document={document} />
-      </Table.Td>
-      <Table.Td ta="right">{document.pageCount ?? '—'}</Table.Td>
-      <Table.Td ta="right">{formatBytes(document.pdfSize ?? document.originalSize)}</Table.Td>
-      <Table.Td>{formatIsoDate(document.issuedAt)}</Table.Td>
-      <Table.Td>
+    <Paper
+      component="li"
+      id={`documento-${document.id}`}
+      tabIndex={-1}
+      withBorder
+      p="sm"
+      style={{
+        outline: highlighted ? '3px solid var(--mantine-primary-color-filled)' : undefined,
+        transition: 'outline-color 300ms',
+      }}
+    >
+      <Group wrap="nowrap" align="flex-start" gap="sm">
+        <IconFileText
+          size={24}
+          stroke={1.5}
+          style={{ flexShrink: 0, marginTop: 2 }}
+          color="var(--mantine-color-dimmed)"
+          aria-hidden
+        />
+        <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+          {ready ? (
+            <Anchor
+              href={documentFileUrl(document.id)}
+              target="_blank"
+              fw={600}
+              style={{ overflowWrap: 'anywhere' }}
+            >
+              {document.name}
+            </Anchor>
+          ) : (
+            <Text fw={600} style={{ overflowWrap: 'anywhere' }}>
+              {document.name}
+            </Text>
+          )}
+          <Group gap="xs">
+            <Badge variant="light" color="gray" size="md" tt="none">
+              {DOCUMENT_KIND_LABELS[document.kind]}
+            </Badge>
+            <DocumentStatusBadge document={document} hideReady />
+            {document.newerVersionId && (
+              <Badge variant="light" color="orange" size="md" tt="none">
+                Versión anterior
+              </Badge>
+            )}
+            {document.issuedAt && (
+              <Text size="sm" c="dimmed">
+                {formatIsoDate(document.issuedAt)}
+              </Text>
+            )}
+            <UsageLink document={document} />
+          </Group>
+          {document.newerVersionId && (
+            <Text size="sm" c="dimmed">
+              Hay una versión más reciente
+              {newer ? (
+                <>
+                  :{' '}
+                  <Anchor
+                    component="button"
+                    type="button"
+                    size="sm"
+                    onClick={() => onShowDocument(newer.id)}
+                  >
+                    «{newer.name}»
+                  </Anchor>
+                </>
+              ) : null}
+              .{!inUse && ' Si ya no la necesitas, puedes eliminar esta.'}
+            </Text>
+          )}
+          {document.status === 'error' && document.errorMessage && (
+            <Text size="sm" c="red">
+              {document.errorMessage}
+            </Text>
+          )}
+        </Stack>
         <Menu position="bottom-end" withinPortal>
           <Menu.Target>
             <ActionIcon variant="subtle" color="gray" aria-label={`Acciones de ${document.name}`}>
@@ -234,7 +335,7 @@ function DocumentRow({
               Ver original
             </Menu.Item>
             <Menu.Item leftSection={<IconEdit size={16} />} onClick={onEdit}>
-              Editar
+              Editar y ver detalles
             </Menu.Item>
             {document.status === 'error' && (
               <Menu.Item
@@ -250,22 +351,19 @@ function DocumentRow({
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
-      </Table.Td>
-    </Table.Tr>
+      </Group>
+    </Paper>
   );
 }
 
-function UsageCell({ document }: { document: DocumentDto }) {
+/** Dónde se usa el documento, con el detalle en un desplegable. */
+function UsageLink({ document }: { document: DocumentDto }) {
   const [opened, setOpened] = useState(false);
-  const { merits, applications, idDocument } = document.usage;
-  if (merits === 0 && applications === 0) {
-    return idDocument ? (
-      <Badge variant="light" color="grape">
-        DNI (perfil)
-      </Badge>
-    ) : (
+  const { merits, procedures, idDocument } = document.usage;
+  if (merits === 0 && procedures === 0) {
+    return (
       <Text size="sm" c="dimmed">
-        Sin uso
+        {idDocument ? 'Copia del DNI del perfil' : 'Sin usar'}
       </Text>
     );
   }
@@ -273,11 +371,11 @@ function UsageCell({ document }: { document: DocumentDto }) {
     <Popover opened={opened} onChange={setOpened} position="bottom-start" withArrow shadow="md">
       <Popover.Target>
         <Anchor component="button" type="button" size="sm" onClick={() => setOpened((o) => !o)}>
+          {'Se usa en '}
           {[
             merits > 0 && (merits === 1 ? '1 mérito' : `${merits} méritos`),
-            applications > 0 &&
-              (applications === 1 ? '1 solicitud' : `${applications} solicitudes`),
-            idDocument && 'DNI',
+            procedures > 0 && (procedures === 1 ? '1 trámite' : `${procedures} trámites`),
+            idDocument && 'el perfil',
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -288,6 +386,12 @@ function UsageCell({ document }: { document: DocumentDto }) {
       </Popover.Dropdown>
     </Popover>
   );
+}
+
+/** Hueco del trámite en el que se aporta un documento. */
+function slotTitle(kind: ProcedureKind, slot: string): string {
+  if (kind === 'pci_application') return 'Documento de requisitos (bloque 5)';
+  return CONTRACT_SLOT_INFO[slot as ContractSlot]?.title ?? slot;
 }
 
 function UsageList({ id, enabled }: { id: string; enabled: boolean }) {
@@ -305,13 +409,13 @@ function UsageList({ id, enabled }: { id: string; enabled: boolean }) {
           </Text>
         </div>
       ))}
-      {data?.applications.map((application) => (
-        <div key={application.id}>
-          <Anchor component={Link} to={`/solicitudes/${application.id}`} size="sm">
-            Solicitud {application.positionCode}
+      {data?.procedures.map((procedure) => (
+        <div key={`${procedure.id}-${procedure.slot}`}>
+          <Anchor component={Link} to={`/tramites/${procedure.id}`} size="sm">
+            {PROCEDURE_KIND_INFO[procedure.kind].label} · {procedure.positionCode}
           </Anchor>
           <Text size="xs" c="dimmed">
-            Documento de requisitos (bloque 5)
+            {slotTitle(procedure.kind, procedure.slot)}
           </Text>
         </div>
       ))}
@@ -329,8 +433,8 @@ function DeleteDocumentModal({
 }) {
   const remove = useDeleteDocument();
   const merits = document?.usage.merits ?? 0;
-  const applications = document?.usage.applications ?? 0;
-  const inUse = merits > 0 || applications > 0;
+  const procedures = document?.usage.procedures ?? 0;
+  const inUse = merits > 0 || procedures > 0;
   return (
     <Modal opened={document !== null} onClose={onClose} title="Eliminar documento">
       <Stack>
@@ -339,8 +443,7 @@ function DeleteDocumentModal({
             «{document?.name}» se usa en{' '}
             {[
               merits > 0 && (merits === 1 ? 'un mérito' : `${merits} méritos`),
-              applications > 0 &&
-                (applications === 1 ? 'una solicitud' : `${applications} solicitudes`),
+              procedures > 0 && (procedures === 1 ? 'un trámite' : `${procedures} trámites`),
             ]
               .filter(Boolean)
               .join(' y ')}
@@ -383,9 +486,4 @@ function DeleteDocumentModal({
       </Stack>
     </Modal>
   );
-}
-
-function extensionOf(filename: string): string {
-  const dot = filename.lastIndexOf('.');
-  return dot > 0 ? filename.slice(dot) : '';
 }

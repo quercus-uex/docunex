@@ -1,10 +1,15 @@
 import type { DocumentDto } from '@docunex/shared';
 import { Badge, Loader, Tooltip } from '@mantine/core';
+import { AUTHENTICITY_HELP } from './kinds';
 
 export function DocumentStatusBadge({
   document,
+  hideReady = false,
 }: {
-  document: Pick<DocumentDto, 'status' | 'errorMessage'>;
+  document: Pick<DocumentDto, 'status' | 'errorMessage'> &
+    Partial<Pick<DocumentDto, 'authenticity'>>;
+  /** No muestra nada para un documento listo sin firma ni código (en listas, para no saturar). */
+  hideReady?: boolean;
 }) {
   if (document.status === 'processing') {
     return (
@@ -22,6 +27,16 @@ export function DocumentStatusBadge({
       </Tooltip>
     );
   }
+  if (document.authenticity === 'signature' || document.authenticity === 'code') {
+    return (
+      <Tooltip label={AUTHENTICITY_HELP[document.authenticity]} multiline w={280} withArrow>
+        <Badge color="teal" variant="light">
+          {document.authenticity === 'signature' ? 'Firma electrónica' : 'Con CSV'}
+        </Badge>
+      </Tooltip>
+    );
+  }
+  if (hideReady) return null;
   return (
     <Badge color="green" variant="light">
       Listo

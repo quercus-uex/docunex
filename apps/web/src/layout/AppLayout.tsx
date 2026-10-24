@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   AppShell,
+  Badge,
   Box,
   Burger,
   Button,
@@ -19,19 +20,33 @@ import {
   IconFiles,
   IconHome,
   IconLogout,
-  IconSend,
+  IconStack2,
   IconUser,
 } from '@tabler/icons-react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useLogout, useSession } from '../auth/session';
+import { useDocuments } from '../documents/api';
+import { documentsToReview } from '../documents/kinds';
+import { useSuggestionNotifications } from '../documents/useSuggestionNotifications';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Inicio', icon: IconHome },
-  { to: '/perfil', label: 'Perfil', icon: IconUser },
-  { to: '/documentos', label: 'Documentos', icon: IconFiles },
-  { to: '/meritos', label: 'Méritos', icon: IconAward },
-  { to: '/plazas', label: 'Plazas', icon: IconBriefcase },
-  { to: '/solicitudes', label: 'Solicitudes', icon: IconSend },
+/** Navegación agrupada: lo que se rellena una vez y se reutiliza, y los trámites. */
+const NAV_GROUPS = [
+  { label: null, items: [{ to: '/', label: 'Inicio', icon: IconHome }] },
+  {
+    label: 'Tus datos',
+    items: [
+      { to: '/perfil', label: 'Perfil', icon: IconUser },
+      { to: '/documentos', label: 'Documentos', icon: IconFiles },
+      { to: '/meritos', label: 'Méritos', icon: IconAward },
+    ],
+  },
+  {
+    label: 'Trámites',
+    items: [
+      { to: '/tramites', label: 'Mis trámites', icon: IconStack2 },
+      { to: '/plazas', label: 'Plazas', icon: IconBriefcase },
+    ],
+  },
 ];
 
 /**
@@ -50,6 +65,20 @@ export function AppLayout() {
   const { pathname } = useLocation();
   const { data: user } = useSession();
   const logout = useLogout();
+  const { data: documents = [] } = useDocuments();
+  const toReview = documentsToReview(documents).length;
+  // Avisa cuando un documento recién subido tiene una propuesta que revisar.
+  useSuggestionNotifications();
+  const badges: Record<string, { count: number; label: string } | undefined> = {
+    '/documentos':
+      toReview > 0
+        ? {
+            count: toReview,
+            label:
+              toReview === 1 ? '1 documento por revisar' : `${toReview} documentos por revisar`,
+          }
+        : undefined,
+  };
 
   return (
     <AppShell
@@ -86,7 +115,7 @@ export function AppLayout() {
                   DocUNEx
                 </Title>
                 <Text size="xs" c="dimmed" visibleFrom="md" lh={1.3}>
-                  Expedientes de plazas PCI · Universidad de Extremadura
+                  Trámites del personal investigador · Universidad de Extremadura
                 </Text>
               </Box>
             </Group>
@@ -120,22 +149,39 @@ export function AppLayout() {
       </AppShell.Header>
 
       <AppShell.Navbar p="sm" id="navegacion-principal" aria-label="Navegación principal">
-        <Stack gap={4}>
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
-            const active = isActive(pathname, to);
-            return (
-              <NavLink
-                key={to}
-                component={Link}
-                to={to}
-                label={label}
-                leftSection={<Icon size={22} stroke={1.75} aria-hidden />}
-                active={active}
-                aria-current={active ? 'page' : undefined}
-                onClick={close}
-              />
-            );
-          })}
+        <Stack gap="md">
+          {NAV_GROUPS.map((group) => (
+            <Stack key={group.label ?? 'inicio'} gap={4}>
+              {group.label && (
+                <Text size="xs" fw={700} c="dimmed" tt="uppercase" px="sm">
+                  {group.label}
+                </Text>
+              )}
+              {group.items.map(({ to, label, icon: Icon }) => {
+                const active = isActive(pathname, to);
+                const badge = badges[to];
+                return (
+                  <NavLink
+                    key={to}
+                    component={Link}
+                    to={to}
+                    label={label}
+                    leftSection={<Icon size={22} stroke={1.75} aria-hidden />}
+                    rightSection={
+                      badge && (
+                        <Badge size="md" circle aria-label={badge.label} title={badge.label}>
+                          {badge.count}
+                        </Badge>
+                      )
+                    }
+                    active={active}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={close}
+                  />
+                );
+              })}
+            </Stack>
+          ))}
         </Stack>
       </AppShell.Navbar>
 

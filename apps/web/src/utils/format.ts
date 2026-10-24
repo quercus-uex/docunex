@@ -18,3 +18,8 @@ export function formatIsoDate(value: string | null): string {
   const [year, month, day] = value.split('-');
   return `${day}/${month}/${year}`;
 }
+
+/** Fecha de hoy en España, en ISO. */
+export function todayIso(): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date());
+}

@@ -8,8 +8,36 @@ function orNull(value: string | null | undefined): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
-/** Anexo III con los datos que hay en el formulario del perfil, aunque no estén guardados. */
-export default function AnnexPreview({ values }: { values: ProfileInput }) {
+type AnnexValues = Pick<
+  ProfileInput,
+  | 'lastNames'
+  | 'firstName'
+  | 'dni'
+  | 'birthDate'
+  | 'address'
+  | 'postalCode'
+  | 'city'
+  | 'province'
+  | 'email'
+  | 'phone'
+  | 'degree'
+>;
+
+/**
+ * Anexo III con los datos que hay en el formulario del perfil, aunque no estén guardados. Desde un
+ * trámite se rellenan también la plaza y la fecha.
+ */
+export default function AnnexPreview({
+  values,
+  positionCode = null,
+  resolutionDate = null,
+  date = null,
+}: {
+  values: AnnexValues;
+  positionCode?: string | null;
+  resolutionDate?: string | null;
+  date?: string | null;
+}) {
   const document = useMemo(() => {
     const applicant: Applicant = {
       lastNames: orNull(values.lastNames),
@@ -24,8 +52,8 @@ export default function AnnexPreview({ values }: { values: ProfileInput }) {
       phone: orNull(values.phone),
       degree: orNull(values.degree),
     };
-    return <AnnexIII model={{ applicant, positionCode: null, resolutionDate: null, date: null }} />;
-  }, [values]);
+    return <AnnexIII model={{ applicant, positionCode, resolutionDate, date }} />;
+  }, [values, positionCode, resolutionDate, date]);
 
   return <PdfFrame document={document} fileName="Anexo III.pdf" />;
 }

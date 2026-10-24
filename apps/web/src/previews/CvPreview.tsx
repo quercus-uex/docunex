@@ -4,13 +4,20 @@ import { Alert } from '@mantine/core';
 import { useMemo } from 'react';
 import { PdfFrame } from './PdfFrame';
 
-/** CV con todos los méritos, en el orden de la lista. Sin numeración: los "Doc. nº" van en blanco. */
+/**
+ * CV con los méritos dados, en su orden. Sin numeración: los "Doc. nº" van en blanco. Desde un
+ * trámite se rellenan también la plaza y la fecha.
+ */
 export default function CvPreview({
   merits,
   profile,
+  positionCode = null,
+  date = null,
 }: {
   merits: MeritDto[];
   profile: ProfileDto | undefined;
+  positionCode?: string | null;
+  date?: string | null;
 }) {
   const result = useMemo((): { model: CvModel } | { error: string } => {
     try {
@@ -20,8 +27,8 @@ export default function CvPreview({
           lastNames: profile?.lastNames ?? null,
           dni: profile?.dni ?? null,
         },
-        positionCode: null,
-        date: null,
+        positionCode,
+        date,
         degreeVerifications: profile?.degreeVerifications ?? [],
         merits: merits.map((merit) => ({
           type: merit.type,
@@ -33,7 +40,7 @@ export default function CvPreview({
     } catch (error) {
       return { error: String(error) };
     }
-  }, [merits, profile]);
+  }, [merits, profile, positionCode, date]);
   const document = useMemo(
     () => ('model' in result ? <CvDocument model={result.model} /> : null),
     [result],

@@ -6,16 +6,31 @@ import { type ReactElement, useEffect, useState } from 'react';
 type State =
   { status: 'rendering' } | { status: 'ready'; url: string } | { status: 'error'; message: string };
 
-/** Renderiza un documento de `@docunex/templates` y lo muestra en el visor de PDF del navegador. */
-export function PdfFrame({ document, fileName }: { document: ReactElement; fileName: string }) {
+/**
+ * Renderiza un documento de `@docunex/templates` (un elemento de react-pdf, o una función que
+ * devuelve los bytes de un PDF, como los impresos oficiales rellenos) y lo muestra en el visor de PDF
+ * del navegador.
+ */
+export function PdfFrame({
+  document,
+  fileName,
+}: {
+  document: ReactElement | (() => Promise<Uint8Array>);
+  fileName: string;
+}) {
   const [state, setState] = useState<State>({ status: 'rendering' });
 
   useEffect(() => {
     let cancelled = false;
     let url: string | null = null;
-    // oxlint-disable-next-line typescript/no-explicit-any -- `pdf` exige un <Document>.
-    pdf(document as any)
-      .toBlob()
+    const blob =
+      typeof document === 'function'
+        ? document().then(
+            (bytes) => new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }),
+          )
+        : // oxlint-disable-next-line typescript/no-explicit-any -- `pdf` exige un <Document>.
+          pdf(document as any).toBlob();
+    blob
       .then((blob) => {
         if (cancelled) return;
         url = URL.createObjectURL(blob);

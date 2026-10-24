@@ -1,23 +1,33 @@
 import {
   DOCUMENT_KIND_LABELS,
-  DOCUMENT_KINDS,
   type DocumentDto,
+  type DocumentKind,
   updateDocumentSchema,
 } from '@docunex/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Group, Modal, Select, Stack, TextInput } from '@mantine/core';
+import {
+  Anchor,
+  Button,
+  Divider,
+  Group,
+  Modal,
+  Select,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+} from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { notifications } from '@mantine/notifications';
-import { Controller, useForm } from 'react-hook-form';
+import { IconBulb } from '@tabler/icons-react';
+import type { ReactNode } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { applyServerErrors } from '../api/validation';
-import { useUpdateDocument } from './api';
+import { formatBytes, formatIsoDate } from '../utils/format';
+import { documentFileUrl, useDismissSuggestion, useUpdateDocument } from './api';
+import { AUTHENTICITY_HELP, GROUPED_KIND_OPTIONS } from './kinds';
 
 const formSchema = updateDocumentSchema.required();
-
-const KIND_OPTIONS = DOCUMENT_KINDS.map((kind) => ({
-  value: kind,
-  label: DOCUMENT_KIND_LABELS[kind],
-}));
 
 export function DocumentEditModal({
   document,
@@ -33,18 +43,43 @@ export function DocumentEditModal({
   );
 }
 
+/** «Sugerido: … · Usar», bajo un campo cuyo valor propuesto no coincide con el actual. */
+function Suggested({ children, onUse }: { children: ReactNode; onUse: () => void }) {
+  return (
+    <Group gap={6} wrap="nowrap" align="flex-start" mt={4}>
+      <IconBulb
+        size={18}
+        color="var(--mantine-color-yellow-filled)"
+        style={{ flexShrink: 0, marginTop: 2 }}
+        aria-hidden
+      />
+      <Text size="sm">
+        Sugerido: <strong>{children}</strong> ·{' '}
+        <Anchor component="button" type="button" size="sm" fw={600} onClick={onUse}>
+          Usar
+        </Anchor>
+      </Text>
+    </Group>
+  );
+}
+
 function EditForm({ document, onClose }: { document: DocumentDto; onClose: () => void }) {
   const update = useUpdateDocument();
+  const dismiss = useDismissSuggestion();
   const {
     register,
     control,
     handleSubmit,
     setError,
+    setValue,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(formSchema),
     defaultValues: { name: document.name, kind: document.kind, issuedAt: document.issuedAt },
   });
+  const [name, kind, issuedAt] = useWatch({ control, name: ['name', 'kind', 'issuedAt'] });
+  const suggestion = document.suggestion;
+  const use = { shouldDirty: true, shouldValidate: true } as const;
 
   const submit = handleSubmit((input) =>
     update.mutate(
@@ -70,50 +105,132 @@ function EditForm({ document, onClose }: { document: DocumentDto; onClose: () =>
   return (
     <form onSubmit={submit} noValidate>
       <Stack>
-        <TextInput
-          label="Nombre"
-          description="Es el nombre que aparecerá en la hoja índice del expediente."
-          error={errors.name?.message}
-          {...register('name')}
-        />
-        <Controller
-          control={control}
-          name="kind"
-          render={({ field }) => (
-            <Select
-              label="Tipo"
-              data={KIND_OPTIONS}
-              allowDeselect={false}
-              value={field.value}
-              onChange={(value) => value && field.onChange(value)}
-              error={errors.kind?.message}
-            />
+        <div>
+          <TextInput
+            label="Nombre"
+            description="Es el nombre que aparecerá en la hoja índice del expediente."
+            error={errors.name?.message}
+            {...register('name')}
+          />
+          {suggestion?.name && suggestion.name !== name && (
+            <Suggested onUse={() => setValue('name', suggestion.name ?? name, use)}>
+              «{suggestion.name}»
+            </Suggested>
           )}
-        />
-        <Controller
-          control={control}
-          name="issuedAt"
-          render={({ field }) => (
-            <DateInput
-              label="Fecha de emisión"
-              placeholder="Opcional"
-              valueFormat="DD/MM/YYYY"
-              clearable
-              value={field.value}
-              onChange={field.onChange}
-              error={errors.issuedAt?.message}
-            />
+        </div>
+        <div>
+          <Controller
+            control={control}
+            name="kind"
+            render={({ field }) => (
+              <Select
+                label="Tipo"
+                data={GROUPED_KIND_OPTIONS}
+                allowDeselect={false}
+                searchable
+                value={field.value}
+                onChange={(value) => value && field.onChange(value as DocumentKind)}
+                error={errors.kind?.message}
+                comboboxProps={{ withinPortal: true }}
+              />
+            )}
+          />
+          {suggestion?.kind && suggestion.kind !== kind && (
+            <Suggested onUse={() => setValue('kind', suggestion.kind ?? kind, use)}>
+              {DOCUMENT_KIND_LABELS[suggestion.kind]}
+            </Suggested>
           )}
-        />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button type="submit" loading={update.isPending}>
-            Guardar
-          </Button>
+        </div>
+        <div>
+          <Controller
+            control={control}
+            name="issuedAt"
+            render={({ field }) => (
+              <DateInput
+                label="Fecha de emisión"
+                placeholder="Opcional"
+                valueFormat="DD/MM/YYYY"
+                clearable
+                value={field.value}
+                onChange={field.onChange}
+                error={errors.issuedAt?.message}
+              />
+            )}
+          />
+          {suggestion?.issuedAt && suggestion.issuedAt !== issuedAt && (
+            <Suggested onUse={() => setValue('issuedAt', suggestion.issuedAt, use)}>
+              {formatIsoDate(suggestion.issuedAt)}
+            </Suggested>
+          )}
+        </div>
+
+        <Divider label="Detalles" labelPosition="left" />
+        <DocumentDetails document={document} />
+
+        <Group justify="space-between" gap="sm">
+          {suggestion ? (
+            <Button
+              variant="subtle"
+              color="gray"
+              loading={dismiss.isPending}
+              onClick={() =>
+                dismiss.mutate(document.id, {
+                  onSuccess: () => {
+                    notifications.show({ message: 'Sugerencia descartada' });
+                    onClose();
+                  },
+                })
+              }
+            >
+              Descartar sugerencia
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Group gap="sm">
+            <Button variant="default" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={update.isPending}>
+              Guardar
+            </Button>
+          </Group>
         </Group>
       </Stack>
     </form>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+      <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+        {children}
+      </Text>
+    </div>
+  );
+}
+
+/** Datos técnicos del documento, que no hacen falta en la lista. */
+function DocumentDetails({ document }: { document: DocumentDto }) {
+  return (
+    <Stack gap="sm">
+      <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm" verticalSpacing="sm">
+        <Detail label="Fichero original">
+          <Anchor href={documentFileUrl(document.id, 'original')} target="_blank" size="sm">
+            {document.originalFilename}
+          </Anchor>
+        </Detail>
+        <Detail label="Subido el">{formatIsoDate(document.createdAt.slice(0, 10))}</Detail>
+        <Detail label="Páginas">{document.pageCount ?? '—'}</Detail>
+        <Detail label="Tamaño">{formatBytes(document.pdfSize ?? document.originalSize)}</Detail>
+      </SimpleGrid>
+      {document.authenticity && document.authenticity !== 'none' && (
+        <Text size="sm">{AUTHENTICITY_HELP[document.authenticity]}</Text>
+      )}
+    </Stack>
   );
 }

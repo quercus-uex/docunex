@@ -37,10 +37,10 @@ export function UploadDropzone({ kind }: { kind?: DocumentKind }) {
           <IconFileUpload size={40} stroke={1.5} />
         </Dropzone.Idle>
         <Stack gap={4}>
-          <Text size="lg">Arrastra aquí tus justificantes o haz clic para elegirlos</Text>
+          <Text size="lg">Arrastra aquí tus documentos o haz clic para elegirlos</Text>
           <Text size="sm" c="dimmed">
-            PDF o imágenes (JPG, PNG, TIFF, WebP). Hasta {MAX_UPLOAD_FILES} ficheros de 50 MB cada
-            uno.
+            PDF o imágenes (JPG, PNG, TIFF, WebP), hasta {MAX_UPLOAD_FILES} ficheros de 50 MB.
+            {!kind && ' Después te propondremos el tipo de cada uno.'}
           </Text>
         </Stack>
       </Group>

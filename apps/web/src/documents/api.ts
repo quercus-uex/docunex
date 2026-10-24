@@ -1,11 +1,12 @@
 import type {
   DocumentDto,
   DocumentKind,
+  DocumentSuggestion,
   DocumentUsagesDto,
   UpdateDocumentInput,
   UploadResult,
 } from '@docunex/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 
 export interface DocumentFilters {
@@ -15,6 +16,16 @@ export interface DocumentFilters {
 }
 
 const documentsKey = ['documents'] as const;
+
+/** Validaciones de los trámites: dependen del tipo, la fecha y el estado de sus documentos. */
+const validationKey = ['validation'];
+
+function invalidateDocuments(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: documentsKey }),
+    queryClient.invalidateQueries({ queryKey: validationKey }),
+  ]);
+}
 
 export function documentFileUrl(id: string, variant: 'pdf' | 'original' = 'pdf'): string {
   return `/api/documents/${id}/file?variant=${variant}`;
@@ -27,9 +38,19 @@ export function useDocuments(filters: DocumentFilters = {}) {
   if (filters.unused) params.set('unused', 'true');
   const query = params.size > 0 ? `?${params}` : '';
 
+  const queryClient = useQueryClient();
+  const queryKey = [...documentsKey, filters];
   return useQuery({
-    queryKey: [...documentsKey, filters],
-    queryFn: () => api<DocumentDto[]>(`/documents${query}`),
+    queryKey,
+    queryFn: async () => {
+      const before = queryClient.getQueryData<DocumentDto[]>(queryKey);
+      const documents = await api<DocumentDto[]>(`/documents${query}`);
+      // Un documento que termina de procesarse cambia la validación de los trámites que lo usan.
+      if (before?.some((document) => document.status === 'processing')) {
+        void queryClient.invalidateQueries({ queryKey: validationKey });
+      }
+      return documents;
+    },
     // Mientras haya documentos procesándose, se consulta periódicamente su estado.
     refetchInterval: (current) =>
       current.state.data?.some((document) => document.status === 'processing') ? 1500 : false,
@@ -53,7 +74,7 @@ export function useUploadDocuments() {
       for (const file of files) body.append('files', file);
       return api<UploadResult[]>('/documents', { method: 'POST', body });
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: documentsKey }),
+    onSuccess: () => invalidateDocuments(queryClient),
   });
 }
 
@@ -62,7 +83,50 @@ export function useUpdateDocument() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateDocumentInput }) =>
       api<DocumentDto>(`/documents/${id}`, { method: 'PATCH', json: input }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: documentsKey }),
+    onSuccess: () => invalidateDocuments(queryClient),
+  });
+}
+
+/** Cambios que propone una sugerencia respecto a los datos actuales del documento. */
+export function suggestedChanges(
+  document: Pick<DocumentDto, 'name' | 'kind' | 'issuedAt'> & {
+    suggestion: DocumentSuggestion | null;
+  },
+): UpdateDocumentInput {
+  const { suggestion } = document;
+  if (!suggestion) return {};
+  const changes: UpdateDocumentInput = {};
+  if (suggestion.kind !== null && suggestion.kind !== document.kind) changes.kind = suggestion.kind;
+  if (suggestion.name !== null && suggestion.name !== document.name) changes.name = suggestion.name;
+  if (suggestion.issuedAt !== null && suggestion.issuedAt !== document.issuedAt) {
+    changes.issuedAt = suggestion.issuedAt;
+  }
+  return changes;
+}
+
+/**
+ * Acepta la sugerencia de un documento: guarda los datos propuestos (cualquier cambio la da por
+ * revisada).
+ */
+export function useAcceptSuggestion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (document: DocumentDto) =>
+      api<DocumentDto>(`/documents/${document.id}`, {
+        method: 'PATCH',
+        json: suggestedChanges(document),
+      }),
+    onSuccess: () => invalidateDocuments(queryClient),
+  });
+}
+
+/** Descarta la sugerencia de un documento sin cambiarlo. */
+export function useDismissSuggestion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<DocumentDto>(`/documents/${id}/suggestion/dismiss`, { method: 'POST' }),
+    onSuccess: () => invalidateDocuments(queryClient),
   });
 }
 
@@ -82,6 +146,6 @@ export function useReprocessDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<DocumentDto>(`/documents/${id}/reprocess`, { method: 'POST' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: documentsKey }),
+    onSuccess: () => invalidateDocuments(queryClient),
   });
 }

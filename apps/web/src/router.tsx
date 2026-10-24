@@ -1,15 +1,16 @@
-import { createBrowserRouter } from 'react-router';
-import { ApplicationPage } from './applications/ApplicationPage';
-import { ApplicationsPage } from './applications/ApplicationsPage';
+import { createBrowserRouter, Navigate } from 'react-router';
 import { RequireAuth } from './auth/RequireAuth';
 import { DocumentsPage } from './documents/DocumentsPage';
 import { AppLayout } from './layout/AppLayout';
 import { HomePage } from './pages/HomePage';
+import { LegacyRedirect } from './pages/LegacyRedirect';
 import { MeritEditPage } from './merits/MeritEditPage';
 import { MeritsPage } from './merits/MeritsPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { PositionsPage } from './positions/PositionsPage';
+import { ProcedurePage } from './procedures/ProcedurePage';
+import { ProceduresPage } from './procedures/ProceduresPage';
 import { ProfilePage } from './profile/ProfilePage';
 
 export const router = createBrowserRouter([
@@ -29,9 +30,13 @@ export const router = createBrowserRouter([
       { path: 'meritos/nuevo', element: <MeritEditPage /> },
       { path: 'meritos/:id', element: <MeritEditPage /> },
       { path: 'plazas', element: <PositionsPage /> },
-      { path: 'solicitudes', element: <ApplicationsPage /> },
-      { path: 'solicitudes/:id', element: <ApplicationPage /> },
-      { path: 'solicitudes/:id/registro', element: <ApplicationPage registry /> },
+      { path: 'tramites', element: <ProceduresPage /> },
+      { path: 'tramites/:id', element: <ProcedurePage /> },
+      { path: 'tramites/:id/registro', element: <ProcedurePage registry /> },
+      // Direcciones antiguas, de cuando solo había solicitudes.
+      { path: 'solicitudes', element: <Navigate to="/tramites" replace /> },
+      { path: 'solicitudes/:id', element: <LegacyRedirect /> },
+      { path: 'solicitudes/:id/registro', element: <LegacyRedirect suffix="/registro" /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },
