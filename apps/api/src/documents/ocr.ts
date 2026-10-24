@@ -1,7 +1,7 @@
 import * as mupdf from 'mupdf';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { createWorker, OEM } from 'tesseract.js';
+import { createWorker, OEM, type Worker } from 'tesseract.js';
 
 const require = createRequire(import.meta.url);
 
@@ -24,6 +24,90 @@ export interface OcrOptions {
   timeoutMs?: number;
 }
 
+export interface OcrPoolOptions {
+  /** Workers de Tesseract como máximo (cada uno ocupa del orden de 100 MB). */
+  workers: number;
+  /** Tras este tiempo sin uso se cierran todos, para liberar la memoria. */
+  idleMs: number;
+}
+
+/**
+ * Workers de Tesseract reutilizados entre documentos: crear uno (cargar el WebAssembly y los datos
+ * del idioma) cuesta más que leer una página. Se limita su número para acotar la memoria y se
+ * cierran si no se usan.
+ */
+class OcrPool {
+  private options: OcrPoolOptions = { workers: 1, idleMs: 60_000 };
+  private readonly idle: Worker[] = [];
+  /** Workers vivos o creándose, en uso o no. */
+  private size = 0;
+  private readonly waiting: { resolve: (worker: Worker) => void; reject: (e: unknown) => void }[] =
+    [];
+  private idleTimer?: NodeJS.Timeout;
+
+  configure(options: Partial<OcrPoolOptions>): void {
+    this.options = { ...this.options, ...options };
+  }
+
+  async acquire(): Promise<Worker> {
+    clearTimeout(this.idleTimer);
+    const worker = this.idle.pop();
+    if (worker) return worker;
+    if (this.size >= this.options.workers) {
+      return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
+    }
+    this.size++;
+    try {
+      // `cacheMethod: 'none'`: no copia los datos del idioma en el directorio de trabajo.
+      return await createWorker('spa', OEM.LSTM_ONLY, {
+        langPath: SPANISH_DATA,
+        gzip: true,
+        cacheMethod: 'none',
+      });
+    } catch (error) {
+      this.size--;
+      throw error;
+    }
+  }
+
+  release(worker: Worker): void {
+    const next = this.waiting.shift();
+    if (next) return next.resolve(worker);
+    this.idle.push(worker);
+    if (this.idle.length === this.size) {
+      this.idleTimer = setTimeout(() => void this.closeIdle(), this.options.idleMs);
+      this.idleTimer.unref();
+    }
+  }
+
+  /** Cierra un worker que ha fallado o se ha quedado colgado. */
+  async discard(worker: Worker): Promise<void> {
+    this.size--;
+    const next = this.waiting.shift();
+    if (next) this.acquire().then(next.resolve, next.reject);
+    await worker.terminate().catch(() => undefined);
+  }
+
+  async closeIdle(): Promise<void> {
+    clearTimeout(this.idleTimer);
+    const workers = this.idle.splice(0);
+    this.size -= workers.length;
+    await Promise.all(workers.map((worker) => worker.terminate().catch(() => undefined)));
+  }
+}
+
+const pool = new OcrPool();
+
+/** Ajusta el número de workers de OCR de este proceso. */
+export function configureOcr(options: Partial<OcrPoolOptions>): void {
+  pool.configure(options);
+}
+
+/** Cierra los workers de OCR sin uso (al apagar el proceso). */
+export function closeOcr(): Promise<void> {
+  return pool.closeIdle();
+}
+
 /**
  * Lee con OCR el texto de las primeras páginas de un PDF sin texto (una foto o un escaneo). Solo
  * sirve para analizar el documento: el PDF guardado no cambia. Lanza un error si falla o tarda
@@ -36,12 +120,7 @@ export async function ocrPageTexts(
   const images = renderPages(pdf, pages);
   if (images.length === 0) return [];
 
-  // `cacheMethod: 'none'`: no copia los datos del idioma en el directorio de trabajo.
-  const worker = await createWorker('spa', OEM.LSTM_ONLY, {
-    langPath: SPANISH_DATA,
-    gzip: true,
-    cacheMethod: 'none',
-  });
+  const worker = await pool.acquire();
   let timer: NodeJS.Timeout | undefined;
   try {
     const recognize = (async () => {
@@ -57,10 +136,15 @@ export async function ocrPageTexts(
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('El OCR ha tardado demasiado')), timeoutMs);
     });
-    return await Promise.race([recognize, timeout]);
+    const texts = await Promise.race([recognize, timeout]);
+    pool.release(worker);
+    return texts;
+  } catch (error) {
+    // Puede seguir ocupado con la página que no terminó: se descarta.
+    await pool.discard(worker);
+    throw error;
   } finally {
     clearTimeout(timer);
-    await worker.terminate();
   }
 }
 

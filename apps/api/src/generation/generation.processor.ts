@@ -6,8 +6,10 @@ import type {
   ValidationIssue,
 } from '@docunex/shared';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import type { Env } from '../config/env.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { extractPageTexts } from '../pdf/text.js';
 import { Procedure } from '../procedures/procedure.entity.js';
@@ -40,7 +42,10 @@ interface Generated {
 
 type Progress = (step: string) => Promise<void>;
 
-/** Worker que genera el expediente de un trámite (§8). Uno cada vez. */
+/**
+ * Worker que genera el expediente de un trámite (§8). Cada proceso genera `GENERATION_CONCURRENCY` a
+ * la vez (uno por defecto: cada generación puede ocupar varios cientos de MB).
+ */
 @Injectable()
 export class GenerationProcessor implements OnApplicationBootstrap {
   private readonly logger = new Logger(GenerationProcessor.name);
@@ -52,11 +57,14 @@ export class GenerationProcessor implements OnApplicationBootstrap {
     private readonly storage: StorageService,
     private readonly jobs: JobsService,
     private readonly events: GenerationEvents,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.jobs.work<GeneratePackageJob>(GENERATE_PACKAGE_QUEUE, ({ packageId }) =>
-      this.process(packageId),
+    await this.jobs.work<GeneratePackageJob>(
+      GENERATE_PACKAGE_QUEUE,
+      ({ packageId }) => this.process(packageId),
+      { concurrency: this.config.get('GENERATION_CONCURRENCY', { infer: true }) },
     );
   }
 

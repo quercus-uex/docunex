@@ -1,8 +1,15 @@
 import { analyzeDocument, contentFingerprint, EXPIRING_KINDS } from '@docunex/shared';
-import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'node:crypto';
 import { In, IsNull, Raw, Repository } from 'typeorm';
+import type { Env } from '../config/env.js';
 import { today } from '../generation/snapshot.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -14,7 +21,7 @@ import {
   imageToPdf,
   normalizePdf,
 } from './normalize.js';
-import { ocrPageTexts } from './ocr.js';
+import { closeOcr, configureOcr, ocrPageTexts } from './ocr.js';
 
 export const NORMALIZE_DOCUMENT_QUEUE = 'document.normalize';
 
@@ -29,25 +36,34 @@ type DocumentContent = Pick<Document, 'authenticity' | 'analysis' | 'fingerprint
 
 /** Worker que convierte cada documento subido en su versión PDF normalizada y la analiza. */
 @Injectable()
-export class DocumentProcessor implements OnApplicationBootstrap {
+export class DocumentProcessor implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(DocumentProcessor.name);
 
   constructor(
     @InjectRepository(Document) private readonly documents: Repository<Document>,
     private readonly storage: StorageService,
     private readonly jobs: JobsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    // Solo en los procesos que hacen el trabajo pesado (no en los que solo atienden HTTP).
+    if (!this.jobs.processesJobs) return;
+    const concurrency = this.config.get('DOCUMENT_CONCURRENCY', { infer: true });
+    configureOcr({ workers: concurrency });
     await this.jobs.work<NormalizeDocumentJob>(
       NORMALIZE_DOCUMENT_QUEUE,
       ({ documentId }) => this.process(documentId),
-      { concurrency: 2 },
+      { concurrency },
     );
     // En segundo plano: no retrasa el arranque.
     void this.analyzeExisting().catch((error: unknown) =>
       this.logger.error('Análisis de los documentos', (error as Error).stack),
     );
+  }
+
+  onApplicationShutdown(): Promise<void> {
+    return closeOcr();
   }
 
   /**
