@@ -1,3 +1,4 @@
+import { AuthToken } from '../auth/auth-token.entity.js';
 import { Document } from '../documents/document.entity.js';
 import { Feedback } from '../feedback/feedback.entity.js';
 import { PackageDocument } from '../generation/package-document.entity.js';
@@ -35,4 +36,5 @@ export const entities = [
   RegistryEntry,
   Feedback,
   UserPreferences,
+  AuthToken,
 ];
