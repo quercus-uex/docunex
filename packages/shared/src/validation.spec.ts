@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { MERIT_EXAMPLES } from './merits/examples.js';
 import {
-  validateApplication,
+  validatePciApplication,
   type ValidationDocument,
-  type ValidationInput,
+  type PciValidationInput,
   type ValidationMerit,
 } from './validation.js';
 
@@ -14,6 +14,11 @@ function doc(id: string, overrides: Partial<ValidationDocument> = {}): Validatio
     kind: 'certificate',
     status: 'ready',
     pdfSize: 100_000,
+    originalIsPdf: true,
+    originalSize: 100_000,
+    authenticity: null,
+    issuedAt: null,
+    detected: { socialSecurityNumber: null, idNumber: null },
     ...overrides,
   };
 }
@@ -32,7 +37,7 @@ function merit(overrides: Partial<ValidationMerit> = {}): ValidationMerit {
   };
 }
 
-function input(overrides: Partial<ValidationInput> = {}): ValidationInput {
+function input(overrides: Partial<PciValidationInput> = {}): PciValidationInput {
   return {
     profile: {
       lastNames: 'Fernández Gómez',
@@ -51,7 +56,7 @@ function input(overrides: Partial<ValidationInput> = {}): ValidationInput {
     },
     idDocument: doc('dni', { kind: 'identity' }),
     position: { code: 'IN123456', resolutionDate: '2026-09-15' },
-    applicationDate: '2026-09-28',
+    date: '2026-09-28',
     requirementDocuments: [doc('titulo', { kind: 'degree' }), transcript],
     merits: [merit()],
     ...overrides,
@@ -60,9 +65,9 @@ function input(overrides: Partial<ValidationInput> = {}): ValidationInput {
 
 const codes = (issues: { code: string }[]) => issues.map((issue) => issue.code);
 
-describe('validateApplication', () => {
+describe('validatePciApplication', () => {
   it('una solicitud completa no tiene errores ni avisos', () => {
-    const result = validateApplication(input());
+    const result = validatePciApplication(input());
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([]);
     // DNI, título y certificación (compartida con el mérito) cuentan una vez.
@@ -71,12 +76,12 @@ describe('validateApplication', () => {
 
   it('exige el perfil completo, la fecha de resolución y la de la solicitud', () => {
     const base = input();
-    const result = validateApplication({
+    const result = validatePciApplication({
       ...base,
       profile: { ...base.profile, phone: null, idDocumentId: null },
       idDocument: null,
       position: { code: 'IN12', resolutionDate: null },
-      applicationDate: null,
+      date: null,
     });
     expect(codes(result.errors)).toEqual([
       'PROFILE_INCOMPLETE',
@@ -88,7 +93,7 @@ describe('validateApplication', () => {
   });
 
   it('exige méritos válidos, con justificantes y documentos procesados', () => {
-    const result = validateApplication(
+    const result = validatePciApplication(
       input({
         requirementDocuments: [doc('titulo', { kind: 'degree', status: 'processing' })],
         merits: [
@@ -119,7 +124,7 @@ describe('validateApplication', () => {
   });
 
   it('avisa de bloque 5 vacío, titulación sin acreditar, 2.a sin certificación y apartados de una entrada', () => {
-    const result = validateApplication(
+    const result = validatePciApplication(
       input({
         requirementDocuments: [],
         merits: [
@@ -136,9 +141,30 @@ describe('validateApplication', () => {
     ]);
   });
 
+  it('la homologación acredita la titulación', () => {
+    const result = validatePciApplication(
+      input({ requirementDocuments: [doc('homologacion', { kind: 'degree_recognition' })] }),
+    );
+    expect(codes(result.warnings)).not.toContain('NO_DEGREE_PROOF');
+  });
+
+  it('avisa si la copia del DNI es de otro DNI', () => {
+    const detected = (idNumber: string) => ({ socialSecurityNumber: null, idNumber });
+    const result = validatePciApplication(
+      input({ idDocument: doc('dni', { kind: 'identity', detected: detected('87654321X') }) }),
+    );
+    expect(codes(result.warnings)).toEqual(['ID_MISMATCH']);
+    expect(result.warnings[0]!.documentId).toBe('dni');
+    expect(
+      validatePciApplication(
+        input({ idDocument: doc('dni', { kind: 'identity', detected: detected('12345678Z') }) }),
+      ).warnings,
+    ).toEqual([]);
+  });
+
   it('los QR del perfil acreditan la titulación', () => {
     const base = input({ requirementDocuments: [transcript] });
-    const result = validateApplication({
+    const result = validatePciApplication({
       ...base,
       profile: { ...base.profile, degreeVerifications: [{ degreeName: 'Grado', code: 'X' }] },
     });
@@ -146,7 +172,7 @@ describe('validateApplication', () => {
   });
 
   it('avisa si el tamaño estimado supera los 10 MB', () => {
-    const result = validateApplication(
+    const result = validatePciApplication(
       input({ requirementDocuments: [doc('escaneo', { kind: 'degree', pdfSize: 11_000_000 })] }),
     );
     expect(codes(result.warnings)).toEqual(['SIZE_ESTIMATE_OVER_LIMIT']);

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { nullableText } from '../common.js';
 import type { DocumentKind, DocumentStatus } from '../documents.js';
+import type { ProcedureKind } from '../procedures.js';
 import { getMeritType, MERIT_TYPES, type MeritType } from './catalog.js';
 import { CV_SECTION_CODES, type CvSectionCode } from './cv-sections.js';
 
@@ -70,6 +71,6 @@ export interface DocumentUsagesDto {
   merits: Pick<MeritDto, 'id' | 'type' | 'cvSection' | 'summary'>[];
   /** Es la copia del DNI del perfil. */
   idDocument: boolean;
-  /** Solicitudes que lo llevan como documento de requisitos (bloque 5). */
-  applications: { id: string; positionCode: string }[];
+  /** Trámites que lo aportan en alguno de sus huecos (p. ej. el bloque 5 de una solicitud PCI). */
+  procedures: { id: string; kind: ProcedureKind; positionCode: string; slot: string }[];
 }
