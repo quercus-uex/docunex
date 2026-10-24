@@ -8,21 +8,21 @@ import {
   type Relation,
 } from 'typeorm';
 import { Merit } from '../merits/merit.entity.js';
-import { Application } from './application.entity.js';
+import { Procedure } from './procedure.entity.js';
 
-/** Mérito seleccionado en una solicitud. Si se borra el mérito, sale de la selección. */
-@Entity('application_merits')
-export class ApplicationMerit {
+/** Mérito seleccionado en una solicitud PCI. Si se borra el mérito, sale de la selección. */
+@Entity('procedure_merits')
+export class ProcedureMerit {
   @PrimaryColumn('uuid')
-  applicationId: string;
+  procedureId: string;
 
   @PrimaryColumn('uuid')
   @Index()
   meritId: string;
 
-  @ManyToOne(() => Application, (application) => application.merits, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Procedure, (procedure) => procedure.merits, { onDelete: 'CASCADE' })
   @JoinColumn()
-  application?: Relation<Application>;
+  procedure?: Relation<Procedure>;
 
   @ManyToOne(() => Merit, { onDelete: 'CASCADE' })
   @JoinColumn()

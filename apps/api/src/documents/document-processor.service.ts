@@ -1,10 +1,20 @@
+import { analyzeDocument, contentFingerprint } from '@docunex/shared';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { createHash } from 'node:crypto';
+import { IsNull, Repository } from 'typeorm';
+import { today } from '../generation/snapshot.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { Document } from './document.entity.js';
-import { DocumentProcessingError, imageToPdf, normalizePdf } from './normalize.js';
+import { extractPageTexts } from '../pdf/text.js';
+import {
+  DocumentProcessingError,
+  documentAuthenticity,
+  imageToPdf,
+  normalizePdf,
+} from './normalize.js';
+import { ocrPageTexts } from './ocr.js';
 
 export const NORMALIZE_DOCUMENT_QUEUE = 'document.normalize';
 
@@ -12,7 +22,12 @@ export interface NormalizeDocumentJob {
   documentId: string;
 }
 
-/** Worker que convierte cada documento subido en su versión PDF normalizada. */
+/** Por debajo de estos caracteres se considera que el PDF no tiene texto (una foto o un escaneo). */
+const MIN_TEXT_LENGTH = 30;
+
+type DocumentContent = Pick<Document, 'authenticity' | 'analysis' | 'fingerprint'>;
+
+/** Worker que convierte cada documento subido en su versión PDF normalizada y la analiza. */
 @Injectable()
 export class DocumentProcessor implements OnApplicationBootstrap {
   private readonly logger = new Logger(DocumentProcessor.name);
@@ -29,6 +44,41 @@ export class DocumentProcessor implements OnApplicationBootstrap {
       ({ documentId }) => this.process(documentId),
       { concurrency: 2 },
     );
+    // En segundo plano: no retrasa el arranque.
+    void this.analyzeExisting().catch((error: unknown) =>
+      this.logger.error('Análisis de los documentos', (error as Error).stack),
+    );
+  }
+
+  /**
+   * Completa los documentos procesados antes de que se guardara su autenticidad (los PDF) o su
+   * análisis, leyendo su original y su versión normalizada.
+   */
+  async analyzeExisting(): Promise<void> {
+    const pending = await this.documents.find({
+      where: [
+        { originalMime: 'application/pdf', status: 'ready', authenticity: IsNull() },
+        { status: 'ready', analysis: IsNull() },
+      ],
+      select: {
+        id: true,
+        originalKey: true,
+        originalMime: true,
+        originalFilename: true,
+        pdfKey: true,
+      },
+    });
+    for (const document of pending) {
+      try {
+        const isPdf = document.originalMime === 'application/pdf';
+        const original = isPdf ? await this.storage.read(document.originalKey) : null;
+        const pdf = document.pdfKey ? await this.storage.read(document.pdfKey) : original;
+        if (!pdf) continue;
+        await this.documents.update(document.id, await this.content(document, original, pdf));
+      } catch (error) {
+        this.logger.warn(`Documento ${document.id}: ${(error as Error).message}`);
+      }
+    }
   }
 
   async process(documentId: string): Promise<void> {
@@ -37,10 +87,8 @@ export class DocumentProcessor implements OnApplicationBootstrap {
 
     try {
       const original = await this.storage.read(document.originalKey);
-      const { pdf, pageCount } =
-        document.originalMime === 'application/pdf'
-          ? await normalizePdf(original)
-          : await imageToPdf(original);
+      const isPdf = document.originalMime === 'application/pdf';
+      const { pdf, pageCount } = isPdf ? await normalizePdf(original) : await imageToPdf(original);
 
       const pdfKey = `${document.userId}/pdf/${document.id}.pdf`;
       await this.storage.put(pdfKey, pdf);
@@ -49,6 +97,7 @@ export class DocumentProcessor implements OnApplicationBootstrap {
         pdfKey,
         pdfSize: pdf.length,
         pageCount,
+        ...(await this.content(document, isPdf ? original : null, pdf)),
         errorMessage: null,
       });
     } catch (error) {
@@ -61,5 +110,36 @@ export class DocumentProcessor implements OnApplicationBootstrap {
           : 'Error inesperado al procesar el documento. Prueba a reprocesarlo.',
       });
     }
+  }
+
+  /**
+   * Lo que se deduce del contenido: cómo se verifica (si el original es un PDF), el análisis de su
+   * texto y la huella para reconocer otras versiones. Si no tiene texto, se lee con OCR solo para
+   * analizarlo; la huella y la autenticidad dependen únicamente del texto real del PDF.
+   */
+  private async content(
+    document: Pick<Document, 'id' | 'originalFilename'>,
+    original: Uint8Array | null,
+    pdf: Uint8Array,
+  ): Promise<DocumentContent> {
+    const pageTexts = original ? extractPageTexts(pdf) : [];
+    let analyzedTexts = pageTexts;
+    if (pageTexts.join('').length < MIN_TEXT_LENGTH) {
+      try {
+        analyzedTexts = await ocrPageTexts(pdf);
+      } catch (error) {
+        this.logger.warn(`OCR del documento ${document.id}: ${(error as Error).message}`);
+      }
+    }
+    const fingerprint = contentFingerprint(pageTexts);
+    return {
+      authenticity: original ? documentAuthenticity(original, pageTexts) : null,
+      analysis: analyzeDocument({
+        filename: document.originalFilename,
+        pageTexts: analyzedTexts,
+        today: today(),
+      }),
+      fingerprint: fingerprint && createHash('sha256').update(fingerprint).digest('hex'),
+    };
   }
 }

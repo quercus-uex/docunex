@@ -3,7 +3,7 @@ import { PDFDocument } from 'pdf-lib';
 import type TestAgent from 'supertest/lib/agent.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, loginAs, type TestApp, waitFor } from './support/app.js';
-import { encryptPdf, makeJpeg, makePdf } from './support/fixtures.js';
+import { encryptPdf, makeJpeg, makePdf, makeTextImage, makeTextPdf } from './support/fixtures.js';
 
 type Agent = TestAgent;
 
@@ -13,6 +13,23 @@ async function waitProcessed(agent: Agent, id: string): Promise<DocumentDto> {
     const document = body as DocumentDto;
     return document.status === 'processing' ? undefined : document;
   });
+}
+
+/** Informe de vida laboral de prueba, con la fecha y los días de alta indicados. */
+function workHistoryText(day: string, days: number): string {
+  return `TVLCEAIM INFORME DE VIDA LABORAL De los antecedentes obrantes en la Tesorería General de la Seguridad Social al día ${day} de septiembre de 2026 , resulta que Dña. ANA LÓPEZ GARCÍA, con Número de la Seguridad Social 28/12345678/40, Documento Nacional de Identidad 12345678Z, ha figurado en situación de alta en el Sistema de la Seguridad Social durante un total de ${days} días. Puede comprobar su autenticidad en la Sede Electrónica de la Seguridad Social mediante el Código Electrónico de Autenticidad.`;
+}
+
+async function uploadOne(
+  agent: Agent,
+  data: Buffer,
+  filename: string,
+  kind?: string,
+): Promise<UploadResult> {
+  const request = agent.post('/api/documents');
+  if (kind) request.field('kind', kind);
+  const { body } = await request.attach('files', data, filename).expect(201);
+  return (body as UploadResult[])[0]!;
 }
 
 function byFilename(results: UploadResult[], filename: string) {
@@ -177,6 +194,86 @@ describe('Documentos (e2e)', () => {
       .attach('files', encryptPdf(await makePdf(2), { ownerPassword: 'otra' }), 'cifrado.pdf')
       .expect(201);
     expect((body as UploadResult[])[0].status).toBe('created');
+  });
+
+  it('propone el tipo, el nombre y la fecha leídos en el documento', async () => {
+    const result = await uploadOne(
+      agent,
+      await makeTextPdf(workHistoryText('15', 140)),
+      'certificado.pdf',
+      'certificate',
+    );
+    if (result.status !== 'created') throw new Error();
+    const document = await waitProcessed(agent, result.document.id);
+    expect(document).toMatchObject({
+      kind: 'certificate',
+      name: 'certificado',
+      issuedAt: null,
+      suggestion: {
+        kind: 'work_history',
+        name: 'Informe de vida laboral (15/09/2026)',
+        issuedAt: '2026-09-15',
+      },
+      detected: { socialSecurityNumber: '281234567840', idNumber: '12345678Z' },
+      newerVersionId: null,
+    });
+
+    // Otra descarga del mismo informe lo sustituye, aunque no tengan tipo.
+    const newer = await uploadOne(
+      agent,
+      await makeTextPdf(workHistoryText('29', 152)),
+      'certificado (1).pdf',
+    );
+    if (newer.status !== 'created') throw new Error();
+    await waitProcessed(agent, newer.document.id);
+    const { body: older } = await agent.get(`/api/documents/${document.id}`).expect(200);
+    expect((older as DocumentDto).newerVersionId).toBe(newer.document.id);
+    // También en una lista filtrada en la que no está el más reciente.
+    const { body: listed } = await agent.get('/api/documents?kind=certificate').expect(200);
+    expect((listed as DocumentDto[]).find((item) => item.id === document.id)?.newerVersionId).toBe(
+      newer.document.id,
+    );
+
+    // Descartar la propuesta la quita para siempre.
+    const { body: dismissed } = await agent
+      .post(`/api/documents/${newer.document.id}/suggestion/dismiss`)
+      .expect(200);
+    expect((dismissed as DocumentDto).suggestion).toBeNull();
+    const { body: again } = await agent.get(`/api/documents/${newer.document.id}`).expect(200);
+    expect((again as DocumentDto).suggestion).toBeNull();
+
+    // Editar el documento (por ejemplo, aceptando la propuesta) también.
+    const { body: accepted } = await agent
+      .patch(`/api/documents/${document.id}`)
+      .send({ kind: 'work_history' })
+      .expect(200);
+    expect(accepted).toMatchObject({ kind: 'work_history', suggestion: null });
+  });
+
+  it('lee con OCR las fotos para proponer el tipo', async () => {
+    const result = await uploadOne(
+      agent,
+      await makeTextImage(['RESOLUCIÓN SOBRE RECONOCIMIENTO DE AFILIACIÓN', 'MUFACE']),
+      'IMG_2034.png',
+    );
+    if (result.status !== 'created') throw new Error();
+    const document = await waitProcessed(agent, result.document.id);
+    expect(document).toMatchObject({
+      status: 'ready',
+      kind: 'other',
+      suggestion: { kind: 'social_security', name: 'Documento de afiliación a MUFACE' },
+    });
+  });
+
+  it('pone el tipo indicado a un duplicado que no lo tenía', async () => {
+    const data = await makePdf(1, 'Libro');
+    const first = await uploadOne(agent, data, 'escaneo-libro.pdf');
+    expect(first.status === 'created' && first.document.kind).toBe('other');
+    const again = await uploadOne(agent, data, 'escaneo-libro.pdf', 'family_book');
+    expect(again).toMatchObject({ status: 'duplicate', document: { kind: 'family_book' } });
+    // Si ya tenía un tipo, se respeta.
+    const third = await uploadOne(agent, data, 'escaneo-libro.pdf', 'identity');
+    expect(third).toMatchObject({ status: 'duplicate', document: { kind: 'family_book' } });
   });
 
   it('exige al menos un fichero', async () => {

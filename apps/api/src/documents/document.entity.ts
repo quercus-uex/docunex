@@ -1,4 +1,9 @@
-import type { DocumentKind, DocumentStatus } from '@docunex/shared';
+import type {
+  DocumentAnalysis,
+  DocumentAuthenticity,
+  DocumentKind,
+  DocumentStatus,
+} from '@docunex/shared';
 import { Column, Entity, Unique } from 'typeorm';
 import { UserOwnedEntity } from '../common/user-owned.entity.js';
 
@@ -38,8 +43,24 @@ export class Document extends UserOwnedEntity {
   @Column({ type: 'integer', nullable: true })
   pageCount: number | null;
 
+  /** Si se puede verificar como original electrónico; `null` si no es PDF o no se sabe. */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  authenticity: DocumentAuthenticity | null;
+
   @Column({ type: 'date', nullable: true })
   issuedAt: string | null;
+
+  /** Lo que se deduce de su texto (tipo, nombre, fecha, nº de la Seguridad Social, DNI). */
+  @Column({ type: 'jsonb', nullable: true })
+  analysis: DocumentAnalysis | null;
+
+  /** sha256 de la huella del contenido (`contentFingerprint`), para reconocer otras versiones. */
+  @Column({ type: 'char', length: 64, nullable: true })
+  fingerprint: string | null;
+
+  /** Cuándo revisó el usuario el documento (lo editó o descartó la propuesta): ya no se propone nada. */
+  @Column({ type: 'timestamptz', nullable: true })
+  reviewedAt: Date | null;
 
   @Column({ type: 'varchar', length: 16, default: 'processing' })
   status: DocumentStatus;

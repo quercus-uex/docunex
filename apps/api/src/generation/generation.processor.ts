@@ -1,27 +1,46 @@
-import { validateApplication, type ValidationIssue } from '@docunex/shared';
+import type {
+  NumberedDocumentDto,
+  PackageBlockLayout,
+  PackageFileDto,
+  PackageFileRole,
+  ValidationIssue,
+} from '@docunex/shared';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { Application } from '../applications/application.entity.js';
 import { JobsService } from '../jobs/jobs.service.js';
+import { extractPageTexts } from '../pdf/text.js';
+import { Procedure } from '../procedures/procedure.entity.js';
 import { StorageService } from '../storage/storage.service.js';
-import { GenerationError } from './assemble.js';
+import { GenerationError, type ReadPdf } from './assemble.js';
+import { assembleContract } from './assemble-contract.js';
 import { assembleWithinLimit, sizeWarnings } from './fit-size.js';
 import { GenerationEvents } from './generation-events.service.js';
 import { PackageDocument } from './package-document.entity.js';
+import { PackageFile } from './package-file.entity.js';
 import { Package } from './package.entity.js';
 import { toPackageSummary } from './package.mapper.js';
 import { checkPackage } from './self-check.js';
-import { toValidationInput } from './snapshot.js';
+import { type ContractSnapshot, type PciSnapshot, validateSnapshot } from './snapshot.js';
 import { SnapshotService } from './snapshot.service.js';
 
-export const GENERATE_PACKAGE_QUEUE = 'application.generate';
+export const GENERATE_PACKAGE_QUEUE = 'procedure.generate';
 
 export interface GeneratePackageJob {
   packageId: string;
 }
 
-/** Worker que genera el expediente de una solicitud (§8). Uno cada vez. */
+/** Resultado de generar un expediente, sea del tipo que sea. */
+interface Generated {
+  files: { filename: string; role: PackageFileRole; data: Uint8Array; pageCount: number }[];
+  layout: PackageBlockLayout[];
+  documents: NumberedDocumentDto[];
+  warnings: ValidationIssue[];
+}
+
+type Progress = (step: string) => Promise<void>;
+
+/** Worker que genera el expediente de un trámite (§8). Uno cada vez. */
 @Injectable()
 export class GenerationProcessor implements OnApplicationBootstrap {
   private readonly logger = new Logger(GenerationProcessor.name);
@@ -45,65 +64,82 @@ export class GenerationProcessor implements OnApplicationBootstrap {
     const pkg = await this.packages.findOneBy({ id: packageId });
     if (!pkg || pkg.status !== 'queued') return;
 
+    // Ficheros generados, para el último evento (la relación no se guarda con `save`).
+    let fileDtos: PackageFileDto[] = [];
     const update = async (changes: Partial<Package>) => {
       Object.assign(pkg, changes);
       await this.packages.save(pkg);
-      this.events.emit(toPackageSummary(pkg));
+      this.events.emit({ ...toPackageSummary(pkg), files: fileDtos });
     };
     const fail = (errors: ValidationIssue[]) =>
       update({ status: 'failed', progress: null, errors, finishedAt: new Date() });
+    const progress: Progress = (step) => update({ progress: step });
 
     try {
       await update({ status: 'running', progress: 'Preparando los datos' });
-      const snapshot = await this.snapshots.load(pkg.userId, pkg.applicationId);
-      const validation = validateApplication(toValidationInput(snapshot));
+      const snapshot = await this.snapshots.load(pkg.userId, pkg.procedureId);
+      const validation = validateSnapshot(snapshot);
       await update({ snapshot, warnings: validation.warnings });
       if (validation.errors.length > 0) return await fail(validation.errors);
 
-      const result = await assembleWithinLimit(
-        snapshot,
-        async (document) => {
-          if (!document.pdfKey)
-            throw new GenerationError(`"${document.name}" no tiene versión PDF`);
-          return this.storage.read(document.pdfKey);
-        },
-        (progress) => update({ progress }),
-      );
-
-      await update({ progress: 'Comprobando el resultado' });
-      const problems = checkPackage(result.pdf, result.layout, result.documents);
-      if (problems.length > 0) return await fail(problems);
+      const result =
+        snapshot.kind === 'pci_application'
+          ? await this.generatePci(snapshot, progress)
+          : await this.generateContract(snapshot, progress);
+      if (result.files.length === 0) throw new GenerationError('No se ha generado ningún fichero');
 
       // El aviso de tamaño estimado ya no aplica: manda el tamaño real.
       const warnings = [
         ...validation.warnings.filter((warning) => warning.code !== 'SIZE_ESTIMATE_OVER_LIMIT'),
-        ...sizeWarnings(result.pdf.length, result.documents),
+        ...result.warnings,
       ];
 
-      const storageKey = `${pkg.userId}/packages/${pkg.id}.pdf`;
-      await this.storage.put(storageKey, result.pdf);
+      const files: Omit<PackageFile, 'package'>[] = [];
+      for (const [index, file] of result.files.entries()) {
+        const storageKey = `${pkg.userId}/packages/${pkg.id}/${index}.pdf`;
+        await this.storage.put(storageKey, file.data);
+        files.push({
+          packageId: pkg.id,
+          index,
+          filename: file.filename,
+          role: file.role,
+          storageKey,
+          size: file.data.length,
+          pageCount: file.pageCount,
+        });
+      }
       await this.dataSource.transaction(async (manager) => {
-        await manager.insert(
-          PackageDocument,
-          result.documents.map((document) => ({ packageId: pkg.id, ...document })),
-        );
+        await manager.insert(PackageFile, files);
+        if (result.documents.length > 0) {
+          await manager.insert(
+            PackageDocument,
+            result.documents.map((document) => ({ packageId: pkg.id, ...document })),
+          );
+        }
         await manager.update(
-          Application,
-          { id: pkg.applicationId, status: 'draft' },
+          Procedure,
+          { id: pkg.procedureId, status: 'draft' },
           { status: 'generated' },
         );
       });
+      fileDtos = files.map(({ index, filename, role, size, pageCount }) => ({
+        index,
+        filename,
+        role,
+        size,
+        pageCount,
+      }));
       await update({
         status: 'done',
         progress: null,
-        storageKey,
-        size: result.pdf.length,
-        pageCount: result.pageCount,
+        size: files.reduce((total, file) => total + file.size, 0),
+        pageCount: files[0]!.pageCount,
         layout: result.layout,
         warnings,
         finishedAt: new Date(),
       });
     } catch (error) {
+      if (error instanceof SelfCheckError) return await fail(error.issues);
       const expected = error instanceof GenerationError;
       if (!expected) this.logger.error(`Paquete ${pkg.id}`, (error as Error).stack);
       await fail([
@@ -115,5 +151,64 @@ export class GenerationProcessor implements OnApplicationBootstrap {
         },
       ]);
     }
+  }
+
+  private readPdf: ReadPdf = async (document) => {
+    if (!document.pdfKey) throw new GenerationError(`"${document.name}" no tiene versión PDF`);
+    return this.storage.read(document.pdfKey);
+  };
+
+  /** Solicitud PCI: un único PDF con sellos `DOC_nn`, comprobado al final. */
+  private async generatePci(snapshot: PciSnapshot, progress: Progress): Promise<Generated> {
+    const result = await assembleWithinLimit(snapshot, this.readPdf, progress);
+    await progress('Comprobando el resultado');
+    const problems = checkPackage(result.pdf, result.layout, result.documents);
+    if (problems.length > 0) throw new SelfCheckError(problems);
+    const name = [snapshot.profile.lastNames, snapshot.profile.firstName]
+      .filter(Boolean)
+      .join(', ');
+    return {
+      files: [
+        {
+          filename: `Solicitud ${snapshot.position.code}${name ? ` - ${name}` : ''}.pdf`,
+          role: 'main',
+          data: result.pdf,
+          pageCount: result.pageCount,
+        },
+      ],
+      layout: result.layout,
+      documents: result.documents,
+      warnings: sizeWarnings(result.pdf.length, result.documents),
+    };
+  }
+
+  /** Formalización del contrato: varios ficheros (ver `planContractFiles`). */
+  private async generateContract(
+    snapshot: ContractSnapshot,
+    progress: Progress,
+  ): Promise<Generated> {
+    const result = await assembleContract(
+      snapshot,
+      {
+        readPdf: this.readPdf,
+        readOriginal: (document) => this.storage.read(document.originalKey),
+      },
+      progress,
+    );
+    await progress('Comprobando el resultado');
+    const [first] = extractPageTexts(result.files[0]!.data);
+    if (!first?.includes(snapshot.position.code)) {
+      throw new GenerationError(
+        'La solicitud de formalización generada no contiene el código de la plaza.',
+      );
+    }
+    return { ...result, documents: [] };
+  }
+}
+
+/** La autocomprobación ha encontrado problemas: se muestran como errores del expediente. */
+class SelfCheckError extends GenerationError {
+  constructor(readonly issues: ValidationIssue[]) {
+    super(issues.map((issue) => issue.message).join(' '));
   }
 }

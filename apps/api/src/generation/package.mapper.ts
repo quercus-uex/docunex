@@ -1,10 +1,11 @@
 import type { PackageDto, PackageSummaryDto } from '@docunex/shared';
 import type { Package } from './package.entity.js';
 
+/** `pkg.files`, si viene cargado, debe estar ordenado por índice. */
 export function toPackageSummary(pkg: Package): PackageSummaryDto {
   return {
     id: pkg.id,
-    applicationId: pkg.applicationId,
+    procedureId: pkg.procedureId,
     version: pkg.version,
     status: pkg.status,
     progress: pkg.progress,
@@ -12,6 +13,13 @@ export function toPackageSummary(pkg: Package): PackageSummaryDto {
     pageCount: pkg.pageCount,
     errors: pkg.errors,
     warnings: pkg.warnings,
+    files: (pkg.files ?? []).map((file) => ({
+      index: file.index,
+      filename: file.filename,
+      role: file.role,
+      size: file.size,
+      pageCount: file.pageCount,
+    })),
     createdAt: pkg.createdAt.toISOString(),
     finishedAt: pkg.finishedAt?.toISOString() ?? null,
   };

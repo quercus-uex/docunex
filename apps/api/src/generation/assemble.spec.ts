@@ -1,4 +1,5 @@
 import {
+  EMPTY_PROFILE_DATA,
   getMeritType,
   MAX_PACKAGE_BYTES,
   MERIT_EXAMPLES,
@@ -14,7 +15,7 @@ import { extractPageTexts } from '../pdf/text.js';
 import { assemblePackage } from './assemble.js';
 import { assembleWithinLimit, SIZE_TARGET, sizeWarnings } from './fit-size.js';
 import { checkPackage } from './self-check.js';
-import type { GenerationSnapshot, SnapshotDocument, SnapshotMerit } from './snapshot.js';
+import type { PciSnapshot, SnapshotDocument, SnapshotMerit } from './snapshot.js';
 
 const pageCounts = new Map<string, number>();
 
@@ -32,6 +33,12 @@ function doc(
     pdfKey: id,
     pdfSize: 1000,
     pageCount: pages,
+    originalKey: id,
+    originalMime: 'application/pdf',
+    originalSize: 1000,
+    authenticity: null,
+    issuedAt: null,
+    detected: { socialSecurityNumber: null, idNumber: null },
   };
 }
 
@@ -66,19 +73,21 @@ function merit(
   };
 }
 
-function snapshot(overrides: Partial<GenerationSnapshot> = {}): GenerationSnapshot {
+function snapshot(overrides: Partial<PciSnapshot> = {}): PciSnapshot {
   const certificacion = doc('certificacion', 3, 'transcript');
   const compartido = doc('compartido', 1);
   return {
+    kind: 'pci_application',
     profile: {
+      ...EMPTY_PROFILE_DATA,
       ...EXAMPLE_APPLICANT,
-      department: null,
       idDocumentId: 'dni',
       degreeVerifications: [],
+      familyMembers: [],
     },
     idDocument: doc('dni', 1, 'identity'),
     position: { id: 'plaza', code: 'IN123456', resolutionDate: '2026-09-15' },
-    applicationDate: '2026-09-28',
+    date: '2026-09-28',
     expone: 'Expone',
     solicita: 'Solicita',
     requirementDocuments: [doc('titulo', 2, 'degree'), certificacion],

@@ -1,15 +1,17 @@
-import { ApplicationMerit } from '../applications/application-merit.entity.js';
-import { ApplicationRequirementDocument } from '../applications/application-requirement-document.entity.js';
-import { Application } from '../applications/application.entity.js';
 import { Document } from '../documents/document.entity.js';
 import { PackageDocument } from '../generation/package-document.entity.js';
+import { PackageFile } from '../generation/package-file.entity.js';
 import { Package } from '../generation/package.entity.js';
 import { MeritDocument } from '../merits/merit-document.entity.js';
 import { Merit } from '../merits/merit.entity.js';
-import { DegreeVerification } from '../profile/degree-verification.entity.js';
-import { Profile } from '../profile/profile.entity.js';
 import { Position } from '../positions/position.entity.js';
-import { RegistryEntry } from '../applications/registry-entry.entity.js';
+import { ProcedureDocument } from '../procedures/procedure-document.entity.js';
+import { ProcedureMerit } from '../procedures/procedure-merit.entity.js';
+import { Procedure } from '../procedures/procedure.entity.js';
+import { RegistryEntry } from '../procedures/registry-entry.entity.js';
+import { DegreeVerification } from '../profile/degree-verification.entity.js';
+import { FamilyMember } from '../profile/family-member.entity.js';
+import { Profile } from '../profile/profile.entity.js';
 import { User } from '../users/user.entity.js';
 
 /** Todas las entidades de TypeORM. Añade aquí cada entidad nueva. */
@@ -18,13 +20,15 @@ export const entities = [
   Document,
   Profile,
   DegreeVerification,
+  FamilyMember,
   Merit,
   MeritDocument,
   Position,
-  Application,
-  ApplicationMerit,
-  ApplicationRequirementDocument,
+  Procedure,
+  ProcedureMerit,
+  ProcedureDocument,
   Package,
+  PackageFile,
   PackageDocument,
   RegistryEntry,
 ];

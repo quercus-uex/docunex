@@ -1,4 +1,10 @@
-import type { DocumentDto, ProfileDto, ProfileInput, UploadResult } from '@docunex/shared';
+import {
+  type DocumentDto,
+  EMPTY_TAX_DATA,
+  type ProfileDto,
+  type ProfileInput,
+  type UploadResult,
+} from '@docunex/shared';
 import type TestAgent from 'supertest/lib/agent.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, loginAs, type TestApp } from './support/app.js';
@@ -97,6 +103,59 @@ describe('Perfil (e2e)', () => {
       'birthDate',
       'dni',
       'postalCode',
+    ]);
+  });
+
+  it('guarda los datos de contratación y sustituye la lista de familiares', async () => {
+    const member = {
+      lastNames: 'García Pérez',
+      firstName: 'Lola',
+      relationship: 'child',
+      birthDate: '2020-02-02',
+      dependent: true,
+      livesWithYou: true,
+      disability: 'none',
+      reducedMobility: false,
+      adoptionDate: null,
+      exclusiveCustody: false,
+      cohabitingDescendants: null,
+    } as const;
+    const { body } = await agent
+      .put('/api/profile')
+      .send({
+        ...input,
+        citizenship: 'spanish',
+        maritalStatus: 'married',
+        iban: 'ES91 2100 0418 4502 0005 1332',
+        socialSecurityRegime: 'general',
+        socialSecurityNumber: '28 12345678 40',
+        tax: { ...EMPTY_TAX_DATA, familySituation: 'dependent_spouse', spouseNif: '87654321x' },
+        familyMembers: [member, { ...member, firstName: 'Juan', relationship: 'spouse' }],
+      })
+      .expect(200);
+    const profile = body as ProfileDto;
+    expect(profile).toMatchObject({
+      citizenship: 'spanish',
+      maritalStatus: 'married',
+      iban: 'ES9121000418450200051332',
+      socialSecurityNumber: '281234567840',
+      tax: { familySituation: 'dependent_spouse', spouseNif: '87654321X' },
+    });
+    expect(profile.familyMembers.map((m) => m.firstName)).toEqual(['Lola', 'Juan']);
+
+    const { body: replaced } = await agent
+      .put('/api/profile')
+      .send({ ...input, familyMembers: [member] })
+      .expect(200);
+    expect((replaced as ProfileDto).familyMembers).toEqual([{ ...member, id: expect.any(String) }]);
+
+    const { body: invalid } = await agent
+      .put('/api/profile')
+      .send({ ...input, iban: 'ES00 1234', familyMembers: [{ ...member, firstName: '' }] })
+      .expect(400);
+    expect(invalid.issues.map((issue: { path: string }) => issue.path).sort()).toEqual([
+      'familyMembers.0.firstName',
+      'iban',
     ]);
   });
 

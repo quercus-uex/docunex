@@ -9,22 +9,25 @@ import {
   type Relation,
   Unique,
 } from 'typeorm';
-import { Application } from '../applications/application.entity.js';
 import { UserOwnedEntity } from '../common/user-owned.entity.js';
-import type { GenerationSnapshot } from './snapshot.js';
+import { Procedure } from '../procedures/procedure.entity.js';
 import { PackageDocument } from './package-document.entity.js';
+import { PackageFile } from './package-file.entity.js';
+import type { GenerationSnapshot } from './snapshot.js';
 
-/** Expediente generado (PDF único) de una solicitud. Cada generación crea una versión nueva. */
+/**
+ * Expediente generado de un trámite: uno o varios ficheros. Cada generación crea una versión nueva.
+ */
 @Entity('packages')
-@Unique(['applicationId', 'version'])
+@Unique(['procedureId', 'version'])
 export class Package extends UserOwnedEntity {
   @Index()
   @Column('uuid')
-  applicationId: string;
+  procedureId: string;
 
-  @ManyToOne(() => Application, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Procedure, { onDelete: 'CASCADE' })
   @JoinColumn()
-  application?: Relation<Application>;
+  procedure?: Relation<Procedure>;
 
   @Column({ type: 'integer' })
   version: number;
@@ -35,15 +38,15 @@ export class Package extends UserOwnedEntity {
   @Column({ type: 'varchar', length: 255, nullable: true })
   progress: string | null;
 
-  @Column({ type: 'varchar', length: 500, nullable: true })
-  storageKey: string | null;
-
+  /** Suma de todos los ficheros. */
   @Column({ type: 'integer', nullable: true })
   size: number | null;
 
+  /** Páginas del fichero principal. */
   @Column({ type: 'integer', nullable: true })
   pageCount: number | null;
 
+  /** Estructura del fichero principal. */
   @Column({ type: 'jsonb', default: () => "'[]'" })
   layout: PackageBlockLayout[];
 
@@ -59,6 +62,9 @@ export class Package extends UserOwnedEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   finishedAt: Date | null;
+
+  @OneToMany(() => PackageFile, (file) => file.package)
+  files?: Relation<PackageFile>[];
 
   @OneToMany(() => PackageDocument, (document) => document.package)
   documents?: Relation<PackageDocument>[];

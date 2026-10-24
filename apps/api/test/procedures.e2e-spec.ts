@@ -1,5 +1,4 @@
 import {
-  type ApplicationDto,
   type DocumentDto,
   type DocumentKind,
   MERIT_EXAMPLES,
@@ -7,6 +6,7 @@ import {
   type MeritType,
   type PackageDto,
   type PositionDto,
+  type ProcedureDto,
   type UploadResult,
   type ValidationResult,
 } from '@docunex/shared';
@@ -18,13 +18,13 @@ import { extractPageTexts } from '../src/pdf/text.js';
 import { createTestApp, loginAs, type TestApp, waitFor } from './support/app.js';
 import { makePdf } from './support/fixtures.js';
 
-describe('Plazas, solicitudes y generación (e2e)', () => {
+describe('Plazas, solicitudes PCI y generación (e2e)', () => {
   let app: TestApp;
   let agent: TestAgent;
   const documents: Record<string, DocumentDto> = {};
   const merits: Record<string, MeritDto> = {};
   let position: PositionDto;
-  let application: ApplicationDto;
+  let application: ProcedureDto;
 
   async function upload(label: string, pages: number, kind: DocumentKind): Promise<DocumentDto> {
     const { body } = await agent
@@ -115,7 +115,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
         })
         .expect(201);
       position = body as PositionDto;
-      expect(position).toMatchObject({ code: 'IN123456', deadline: null, applications: 0 });
+      expect(position).toMatchObject({ code: 'IN123456', deadline: null, procedures: [] });
 
       const invalid = await agent
         .post('/api/positions')
@@ -135,57 +135,64 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
   describe('solicitudes', () => {
     it('se crean con la fecha de hoy, los textos propuestos y todos los méritos', async () => {
       const { body } = await agent
-        .post('/api/applications')
-        .send({ positionId: position.id })
+        .post('/api/procedures')
+        .send({ kind: 'pci_application', positionId: position.id })
         .expect(201);
-      application = body as ApplicationDto;
+      application = body as ProcedureDto;
       expect(application).toMatchObject({
+        kind: 'pci_application',
         status: 'draft',
         position: { code: 'IN123456', resolutionDate: '2026-09-15' },
-        requirementDocumentIds: [],
+        documents: {},
+        data: {},
         latestPackage: null,
       });
-      expect(application.applicationDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(application.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(application.expone).toContain('plaza IN123456');
       expect(new Set(application.meritIds)).toEqual(
         new Set(Object.values(merits).map((m) => m.id)),
       );
 
       const { body: positions } = await agent.get('/api/positions').expect(200);
-      expect((positions as PositionDto[])[0]!.applications).toBe(1);
+      expect((positions as PositionDto[])[0]!.procedures).toEqual([
+        { id: application.id, kind: 'pci_application', status: 'draft', deadline: null },
+      ]);
       await agent.delete(`/api/positions/${position.id}`).expect(409);
     });
 
     it('guarda la selección, los documentos de requisitos y los textos', async () => {
       const ids = [documents.Titulo!.id, documents.Certificacion!.id];
       await agent
-        .put(`/api/applications/${application.id}/requirement-documents`)
+        .put(`/api/procedures/${application.id}/documents/requirements`)
         .send({ documentIds: ids })
         .expect(200);
       const order = ['contrato', 'proyecto', 'articulo', 'expediente'].map(
         (key) => merits[key]!.id,
       );
       await agent
-        .put(`/api/applications/${application.id}/merits`)
+        .put(`/api/procedures/${application.id}/merits`)
         .send({ meritIds: order })
         .expect(200);
       const { body } = await agent
-        .patch(`/api/applications/${application.id}`)
-        .send({ applicationDate: '2026-09-28', solicita: '  Ser admitida.  ' })
+        .patch(`/api/procedures/${application.id}`)
+        .send({ date: '2026-09-28', solicita: '  Ser admitida.  ' })
         .expect(200);
       expect(body).toMatchObject({
-        applicationDate: '2026-09-28',
+        date: '2026-09-28',
         solicita: 'Ser admitida.',
-        requirementDocumentIds: ids,
+        documents: { requirements: ids },
         meritIds: order,
       });
-      await agent.patch(`/api/applications/${application.id}`).send({ expone: '' }).expect(400);
+      await agent.patch(`/api/procedures/${application.id}`).send({ expone: '' }).expect(400);
+      // Un hueco que no es de este tipo de trámite.
+      await agent
+        .put(`/api/procedures/${application.id}/documents/work_history`)
+        .send({ documentIds: [] })
+        .expect(400);
     });
 
     it('valida la solicitud antes de generar', async () => {
-      const { body } = await agent
-        .get(`/api/applications/${application.id}/validation`)
-        .expect(200);
+      const { body } = await agent.get(`/api/procedures/${application.id}/validation`).expect(200);
       const result = body as ValidationResult;
       expect(result.errors).toEqual([]);
       expect(result.warnings).toEqual([]);
@@ -195,7 +202,14 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
     it('un documento de requisitos no se puede borrar y aparece en sus usos', async () => {
       const id = documents.Titulo!.id;
       const { body } = await agent.get(`/api/documents/${id}/usages`).expect(200);
-      expect(body.applications).toEqual([{ id: application.id, positionCode: 'IN123456' }]);
+      expect(body.procedures).toEqual([
+        {
+          id: application.id,
+          kind: 'pci_application',
+          positionCode: 'IN123456',
+          slot: 'requirements',
+        },
+      ]);
       await agent.delete(`/api/documents/${id}`).expect(409);
       const { body: list } = await agent.get('/api/documents?unused=true').expect(200);
       expect((list as DocumentDto[]).map((d) => d.id)).not.toContain(id);
@@ -203,8 +217,8 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
 
     it('no admite méritos ni documentos de otro usuario', async () => {
       const other = await loginAs(app, 'luis@example.com');
-      await other.get(`/api/applications/${application.id}`).expect(404);
-      await other.post(`/api/applications/${application.id}/packages`).expect(404);
+      await other.get(`/api/procedures/${application.id}`).expect(404);
+      await other.post(`/api/procedures/${application.id}/packages`).expect(404);
       const { body: otherPosition } = await other
         .post('/api/positions')
         .send({
@@ -217,11 +231,11 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
         })
         .expect(201);
       await agent
-        .patch(`/api/applications/${application.id}`)
+        .patch(`/api/procedures/${application.id}`)
         .send({ positionId: otherPosition.id })
         .expect(404);
       await agent
-        .put(`/api/applications/${application.id}/merits`)
+        .put(`/api/procedures/${application.id}/merits`)
         .send({ meritIds: ['00000000-0000-4000-8000-000000000000'] })
         .expect(400);
     });
@@ -232,7 +246,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
 
     it('genera el expediente completo con la numeración, las páginas y la autocomprobación', async () => {
       const { body: queued } = await agent
-        .post(`/api/applications/${application.id}/packages`)
+        .post(`/api/procedures/${application.id}/packages`)
         .expect(202);
       expect(queued).toMatchObject({ version: 1, status: 'queued' });
       pkg = await waitFor(
@@ -244,6 +258,9 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
       );
       expect(pkg.errors).toEqual([]);
       expect(pkg).toMatchObject({ status: 'done', warnings: [], progress: null });
+      expect(pkg.files).toEqual([
+        expect.objectContaining({ index: 0, role: 'main', pageCount: pkg.pageCount }),
+      ]);
 
       const code = (label: string) =>
         pkg.documents.find((d) => d.documentId === documents[label]!.id)?.code;
@@ -258,7 +275,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
       expect(code('Compartido')).toBe(5);
 
       const { body: file, headers } = await agent
-        .get(`/api/packages/${pkg.id}/file`)
+        .get(`/api/packages/${pkg.id}/files/0`)
         .buffer(true)
         .parse((res, callback) => {
           const chunks: Buffer[] = [];
@@ -286,7 +303,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
       );
       expect(text).toContain('Fecha: 28/09/2026');
 
-      const { body: updated } = await agent.get(`/api/applications/${application.id}`).expect(200);
+      const { body: updated } = await agent.get(`/api/procedures/${application.id}`).expect(200);
       expect(updated).toMatchObject({
         status: 'generated',
         latestPackage: { id: pkg.id, status: 'done' },
@@ -328,7 +345,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
         })
         .expect(200);
       const { body: queued } = await agent
-        .post(`/api/applications/${application.id}/packages`)
+        .post(`/api/procedures/${application.id}/packages`)
         .expect(202);
       expect(queued.version).toBe(2);
       const failed = await waitFor(async () => {
@@ -340,7 +357,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
 
     it('solo se registra con un expediente bien generado y después queda bloqueada', async () => {
       const entry = { number: 'REGAGE26e00012345678', registeredAt: '2026-09-28T10:15:00.000Z' };
-      const url = `/api/applications/${application.id}`;
+      const url = `/api/procedures/${application.id}`;
 
       // La última versión falló (prueba anterior).
       const { body: failedLast } = await agent
@@ -390,7 +407,7 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
       // Bloqueada: ni textos, ni selección, ni regenerar, ni un segundo registro.
       await agent.patch(url).send({ expone: 'Otro texto' }).expect(409);
       await agent.put(`${url}/merits`).send({ meritIds: [] }).expect(409);
-      await agent.put(`${url}/requirement-documents`).send({ documentIds: [] }).expect(409);
+      await agent.put(`${url}/documents/requirements`).send({ documentIds: [] }).expect(409);
       await agent.post(`${url}/packages`).expect(409);
       await agent.post(`${url}/registry-entries`).send(entry).expect(409);
       // El expediente registrado se sigue pudiendo descargar.
@@ -428,16 +445,16 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
 
     it('una solicitud en borrador no se puede registrar ni cerrar', async () => {
       const { body: draft } = await agent
-        .post('/api/applications')
-        .send({ positionId: position.id })
+        .post('/api/procedures')
+        .send({ kind: 'pci_application', positionId: position.id })
         .expect(201);
       const { body } = await agent
-        .post(`/api/applications/${draft.id}/registry-entries`)
+        .post(`/api/procedures/${draft.id}/registry-entries`)
         .send({ number: '1', registeredAt: '2026-09-28T10:15:00+02:00' })
         .expect(409);
       expect(body.message).toBe('Genera el expediente antes de registrarlo');
       await agent
-        .patch(`/api/applications/${draft.id}/status`)
+        .patch(`/api/procedures/${draft.id}/status`)
         .send({ status: 'closed' })
         .expect(409);
     });
@@ -446,10 +463,10 @@ describe('Plazas, solicitudes y generación (e2e)', () => {
       const dataSource = app.get(DataSource);
       await dataSource.query(`DELETE FROM users WHERE email = 'ana@example.com'`);
       const [{ count }] = await dataSource.query(
-        `SELECT (SELECT count(*) FROM applications) + (SELECT count(*) FROM packages WHERE user_id NOT IN (SELECT id FROM users)) + (SELECT count(*) FROM registry_entries) AS count`,
+        `SELECT (SELECT count(*) FROM procedures) + (SELECT count(*) FROM packages WHERE user_id NOT IN (SELECT id FROM users)) + (SELECT count(*) FROM registry_entries) AS count`,
       );
       expect(Number(count)).toBe(0);
-      await request(app.getHttpServer()).get('/api/applications').expect(401);
+      await request(app.getHttpServer()).get('/api/procedures').expect(401);
     });
   });
 });

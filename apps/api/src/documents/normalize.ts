@@ -1,4 +1,4 @@
-import type { AcceptedMimeType } from '@docunex/shared';
+import type { AcceptedMimeType, DocumentAuthenticity } from '@docunex/shared';
 import * as mupdf from 'mupdf';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
@@ -142,4 +142,37 @@ export async function normalizePdf(data: Uint8Array): Promise<NormalizedPdf> {
     throw new DocumentProcessingError('El PDF tiene una estructura que no se puede combinar.');
   }
   return result;
+}
+
+/**
+ * Si un PDF lleva firma electrónica incrustada (PAdES o PKCS#7), como los documentos electrónicos
+ * originales y las copias auténticas que expiden las administraciones. Busca un diccionario de firma
+ * con su `/ByteRange` en el fichero tal como se subió: los diccionarios de firma no pueden ir en
+ * flujos de objetos comprimidos, así que basta con leer el texto.
+ */
+export function hasDigitalSignature(data: Uint8Array): boolean {
+  const text = Buffer.from(data).toString('latin1');
+  return (
+    /\/ByteRange\s*\[/.test(text) &&
+    /\/Type\s*\/Sig\b|\/SubFilter\s*\/(?:adbe\.pkcs7|ETSI\.CAdES)/.test(text)
+  );
+}
+
+/**
+ * Textos con los que las administraciones identifican un código para verificar el documento en su
+ * sede electrónica: el CSV (código seguro de verificación) y el CEA de la Seguridad Social.
+ */
+const VERIFICATION_CODE =
+  /c[óo]digo seguro de verificaci[óo]n|\bCSV\b|c[óo]digo electr[óo]nico de autenticidad|verificaci[óo]n de integridad de documentos/i;
+
+/**
+ * Cómo se puede verificar un PDF como documento electrónico original o copia auténtica: por su
+ * firma incrustada o por un código de verificación impreso en sus páginas (`pageTexts`).
+ */
+export function documentAuthenticity(
+  original: Uint8Array,
+  pageTexts: readonly string[],
+): DocumentAuthenticity {
+  if (hasDigitalSignature(original)) return 'signature';
+  return pageTexts.some((text) => VERIFICATION_CODE.test(text)) ? 'code' : 'none';
 }

@@ -92,6 +92,15 @@ export class DocumentsController {
     return this.documents.update(user.id, id, body);
   }
 
+  @Post(':id/suggestion/dismiss')
+  @HttpCode(200)
+  dismissSuggestion(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<DocumentDto> {
+    return this.documents.dismissSuggestion(user.id, id);
+  }
+
   @Delete(':id')
   @HttpCode(204)
   remove(@CurrentUser() user: SessionUser, @Param('id', ParseUUIDPipe) id: string): Promise<void> {

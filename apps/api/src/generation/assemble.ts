@@ -16,7 +16,7 @@ import {
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { addOutline, type OutlineItem } from '../pdf/outline.js';
 import { stampPage } from '../pdf/stamp.js';
-import type { GenerationSnapshot, SnapshotDocument } from './snapshot.js';
+import type { PciSnapshot, SnapshotDocument } from './snapshot.js';
 
 /** Error del proceso que se muestra tal cual al usuario. */
 export class GenerationError extends Error {}
@@ -47,7 +47,7 @@ function blockTitle(number: PackageBlockNumber): string {
  * documento; `progress` informa del paso en curso.
  */
 export async function assemblePackage(
-  snapshot: GenerationSnapshot,
+  snapshot: PciSnapshot,
   readPdf: ReadPdf,
   progress: (step: string) => Promise<void> | void = () => {},
 ): Promise<AssembledPackage> {
@@ -84,13 +84,13 @@ export async function assemblePackage(
       applicant,
       positionCode: snapshot.position.code,
       resolutionDate: snapshot.position.resolutionDate,
-      date: snapshot.applicationDate,
+      date: snapshot.date,
     }).then(load),
     renderCv(
       buildCvModel({
         applicant,
         positionCode: snapshot.position.code,
-        date: snapshot.applicationDate,
+        date: snapshot.date,
         degreeVerifications: profile.degreeVerifications,
         merits: meritInputs,
         docCodes: new Map(assigned.map(({ documentId, code }) => [documentId, code])),

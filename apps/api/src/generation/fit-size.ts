@@ -1,7 +1,7 @@
 import { MAX_PACKAGE_BYTES, type NumberedDocumentDto, type ValidationIssue } from '@docunex/shared';
 import { recompressPdf, type RecompressLevel } from '../pdf/recompress.js';
 import { type AssembledPackage, assemblePackage, type ReadPdf } from './assemble.js';
-import type { GenerationSnapshot } from './snapshot.js';
+import type { PciSnapshot } from './snapshot.js';
 
 /** Objetivo al recomprimir: un 5 % por debajo del límite, para que quepa la firma de AutoFirma. */
 export const SIZE_TARGET = Math.floor(MAX_PACKAGE_BYTES * 0.95);
@@ -20,18 +20,23 @@ export interface FitOptions {
   levels?: RecompressLevel[];
 }
 
+export interface Fitted<T> {
+  result: T;
+  /** Tamaño original de cada documento que se ha recomprimido (por id). */
+  reduced: Map<string, { before: number; after: number }>;
+}
+
 /**
- * Genera el expediente y, si pasa de `target`, recomprime las imágenes de los documentos más pesados
- * (del DNI y de los justificantes) y lo vuelve a generar, nivel a nivel, hasta que cabe. Si no cabe
- * ni con el último nivel, devuelve el más pequeño que ha conseguido. `documents[].originalSize`
- * indica qué documentos se han recomprimido.
+ * Genera un PDF con `build` y, si pasa de `target`, recomprime las imágenes de los documentos más
+ * pesados que ha leído y lo vuelve a generar, nivel a nivel, hasta que cabe. Si no cabe ni con el
+ * último nivel, devuelve el más pequeño que ha conseguido.
  */
-export async function assembleWithinLimit(
-  snapshot: GenerationSnapshot,
+export async function fitWithinLimit<T extends { pdf: Uint8Array }>(
   readPdf: ReadPdf,
+  build: (read: ReadPdf, first: boolean) => Promise<T>,
   progress: (step: string) => Promise<void> | void = () => {},
   { target = SIZE_TARGET, levels = RECOMPRESS_LEVELS }: FitOptions = {},
-): Promise<AssembledPackage> {
+): Promise<Fitted<T>> {
   const originals = new Map<string, Uint8Array>();
   const current = new Map<string, Uint8Array>();
   const read: ReadPdf = async (document) => {
@@ -44,7 +49,7 @@ export async function assembleWithinLimit(
     return data;
   };
 
-  let result = await assemblePackage(snapshot, read, progress);
+  let result = await build(read, true);
   for (const [index, level] of levels.entries()) {
     if (result.pdf.length <= target) break;
     await progress(`Reduciendo el tamaño (${index + 1}/${levels.length})`);
@@ -58,36 +63,74 @@ export async function assembleWithinLimit(
         excess -= data.length - smaller.length;
       }
     }
-    result = await assemblePackage(snapshot, read);
+    result = await build(read, false);
   }
 
+  const reduced = new Map<string, { before: number; after: number }>();
+  for (const [id, data] of current) {
+    const original = originals.get(id)!;
+    if (data.length !== original.length) {
+      reduced.set(id, { before: original.length, after: data.length });
+    }
+  }
+  return { result, reduced };
+}
+
+/**
+ * Genera el expediente de una solicitud PCI y, si pasa de `target`, recomprime las imágenes de los
+ * documentos más pesados (del DNI y de los justificantes). `documents[].originalSize` indica qué
+ * documentos se han recomprimido.
+ */
+export async function assembleWithinLimit(
+  snapshot: PciSnapshot,
+  readPdf: ReadPdf,
+  progress: (step: string) => Promise<void> | void = () => {},
+  options: FitOptions = {},
+): Promise<AssembledPackage> {
+  const { result, reduced } = await fitWithinLimit(
+    readPdf,
+    (read, first) => assemblePackage(snapshot, read, first ? progress : undefined),
+    progress,
+    options,
+  );
   return {
     ...result,
-    documents: result.documents.map((document) => {
-      const original = document.documentId ? originals.get(document.documentId) : undefined;
-      return {
-        ...document,
-        originalSize: original && original.length !== document.size ? original.length : null,
-      };
-    }),
+    documents: result.documents.map((document) => ({
+      ...document,
+      originalSize: document.documentId ? (reduced.get(document.documentId)?.before ?? null) : null,
+    })),
   };
 }
 
 const megabytes = (bytes: number) =>
   `${(bytes / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB`;
 
-/** Avisos sobre el tamaño del expediente generado. */
-export function sizeWarnings(size: number, documents: NumberedDocumentDto[]): ValidationIssue[] {
-  const warnings: ValidationIssue[] = [];
-  const reduced = documents.filter((document) => document.originalSize !== null);
-  if (reduced.length > 0) {
-    const before = reduced.reduce((total, document) => total + document.originalSize!, 0);
-    const after = reduced.reduce((total, document) => total + document.size, 0);
-    warnings.push({
+/** Aviso de los documentos que se han recomprimido para no pasar de 10 MB. */
+export function reducedWarning(
+  reduced: { name: string; before: number; after: number }[],
+): ValidationIssue[] {
+  if (reduced.length === 0) return [];
+  const before = reduced.reduce((total, document) => total + document.before, 0);
+  const after = reduced.reduce((total, document) => total + document.after, 0);
+  return [
+    {
       code: 'SIZE_REDUCED',
       message: `Para no pasar de 10 MB se han recomprimido las imágenes de ${reduced.length === 1 ? '1 documento' : `${reduced.length} documentos`} (de ${megabytes(before)} a ${megabytes(after)}): ${reduced.map((document) => document.name).join(', ')}. Comprueba que se leen bien.`,
-    });
-  }
+    },
+  ];
+}
+
+/** Avisos sobre el tamaño del expediente generado. */
+export function sizeWarnings(size: number, documents: NumberedDocumentDto[]): ValidationIssue[] {
+  const warnings = reducedWarning(
+    documents
+      .filter((document) => document.originalSize !== null)
+      .map((document) => ({
+        name: document.name,
+        before: document.originalSize!,
+        after: document.size,
+      })),
+  );
   if (size > MAX_PACKAGE_BYTES) {
     const largest = [...documents]
       .sort((a, b) => b.size - a.size)

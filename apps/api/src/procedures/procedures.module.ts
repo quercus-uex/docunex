@@ -4,11 +4,11 @@ import { Document } from '../documents/document.entity.js';
 import { GenerationModule } from '../generation/generation.module.js';
 import { Merit } from '../merits/merit.entity.js';
 import { PositionsModule } from '../positions/positions.module.js';
-import { ApplicationMerit } from './application-merit.entity.js';
-import { ApplicationRequirementDocument } from './application-requirement-document.entity.js';
-import { Application } from './application.entity.js';
-import { ApplicationsController } from './applications.controller.js';
-import { ApplicationsService } from './applications.service.js';
+import { ProcedureDocument } from './procedure-document.entity.js';
+import { ProcedureMerit } from './procedure-merit.entity.js';
+import { Procedure } from './procedure.entity.js';
+import { ProceduresController } from './procedures.controller.js';
+import { ProceduresService } from './procedures.service.js';
 import { RegistryEntry } from './registry-entry.entity.js';
 
 @Module({
@@ -16,15 +16,15 @@ import { RegistryEntry } from './registry-entry.entity.js';
     PositionsModule,
     GenerationModule,
     TypeOrmModule.forFeature([
-      Application,
-      ApplicationMerit,
-      ApplicationRequirementDocument,
+      Procedure,
+      ProcedureMerit,
+      ProcedureDocument,
       RegistryEntry,
       Merit,
       Document,
     ]),
   ],
-  controllers: [ApplicationsController],
-  providers: [ApplicationsService],
+  controllers: [ProceduresController],
+  providers: [ProceduresService],
 })
-export class ApplicationsModule {}
+export class ProceduresModule {}

@@ -5,6 +5,7 @@ import {
   Header,
   type MessageEvent,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Sse,
   StreamableFile,
@@ -58,18 +59,46 @@ export class PackagesController {
     });
   }
 
-  @Get(':id/file')
+  @Get(':id/files/:index')
   @Header('X-Content-Type-Options', 'nosniff')
   @Header('Cache-Control', 'private, no-store')
   async file(
     @CurrentUser() user: SessionUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Param('index', ParseIntPipe) index: number,
   ): Promise<StreamableFile> {
-    const file = await this.packages.openFile(user.id, id);
+    const file = await this.packages.openFile(user.id, id, index);
     return new StreamableFile(file.stream, {
       type: 'application/pdf',
       length: file.size,
       disposition: contentDisposition('inline', file.filename),
+    });
+  }
+
+  /** Primer fichero (el PDF único de una solicitud PCI). Se mantiene por los enlaces antiguos. */
+  @Get(':id/file')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Cache-Control', 'private, no-store')
+  mainFile(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<StreamableFile> {
+    return this.file(user, id, 0);
+  }
+
+  /** Todos los ficheros del expediente en un ZIP. */
+  @Get(':id/zip')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Cache-Control', 'private, no-store')
+  async zip(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<StreamableFile> {
+    const { data, filename } = await this.packages.zip(user.id, id);
+    return new StreamableFile(data, {
+      type: 'application/zip',
+      length: data.length,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 }

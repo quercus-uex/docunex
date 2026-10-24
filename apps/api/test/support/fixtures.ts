@@ -12,6 +12,51 @@ export async function makePdf(pages: number, label = 'Documento'): Promise<Buffe
   return Buffer.from(await pdf.save());
 }
 
+/** PDF de una página con un texto largo, partido en líneas (Helvetica admite las tildes). */
+export async function makeTextPdf(text: string): Promise<Buffer> {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage();
+  const lines = text.match(/.{1,90}(?:\s|$)/g) ?? [];
+  lines.forEach((line, index) => {
+    page.drawText(line.trim(), { x: 40, y: 780 - index * 14, size: 10, font });
+  });
+  return Buffer.from(await pdf.save());
+}
+
+/** Foto (PNG) de una página con texto, como la de un documento escaneado. */
+export async function makeTextImage(lines: string[]): Promise<Buffer> {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage();
+  lines.forEach((line, index) => {
+    page.drawText(line, { x: 50, y: 760 - index * 20, size: 14, font });
+  });
+  const document = mupdf.Document.openDocument(await pdf.save(), 'application/pdf');
+  try {
+    const pixmap = document
+      .loadPage(0)
+      .toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceRGB, false, true);
+    return Buffer.from(pixmap.asPNG());
+  } finally {
+    document.destroy();
+  }
+}
+
+/**
+ * PDF con un diccionario de firma electrónica (sin firma criptográfica real): basta para que se
+ * reconozca como documento electrónico original.
+ */
+export async function makeSignedPdf(pages: number, label = 'Documento'): Promise<Buffer> {
+  return Buffer.concat([
+    await makePdf(pages, label),
+    Buffer.from(
+      '\n99 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 10 20 30] /Contents <00> >>\nendobj\n',
+      'latin1',
+    ),
+  ]);
+}
+
 /** Re-guarda un PDF cifrado con MuPDF. Sin `userPassword` se abre sin contraseña. */
 export function encryptPdf(
   data: Uint8Array,

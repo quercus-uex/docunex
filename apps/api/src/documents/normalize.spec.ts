@@ -7,8 +7,16 @@ import {
   makeJpeg,
   makePdf,
   makePng,
+  makeSignedPdf,
 } from '../../test/support/fixtures.js';
-import { detectFileType, DocumentProcessingError, imageToPdf, normalizePdf } from './normalize.js';
+import {
+  detectFileType,
+  DocumentProcessingError,
+  documentAuthenticity,
+  hasDigitalSignature,
+  imageToPdf,
+  normalizePdf,
+} from './normalize.js';
 
 async function pageSizes(pdf: Uint8Array) {
   const document = await PDFDocument.load(pdf);
@@ -108,5 +116,33 @@ describe('normalizePdf', () => {
     await expect(normalizePdf(Buffer.from('%PDF-1.7 basura'))).rejects.toThrow(
       DocumentProcessingError,
     );
+  });
+});
+
+describe('hasDigitalSignature', () => {
+  it('reconoce un diccionario de firma con su ByteRange', async () => {
+    expect(hasDigitalSignature(await makePdf(1))).toBe(false);
+    const signed = Buffer.concat([
+      Buffer.from(await makePdf(1)),
+      Buffer.from(
+        '\n9 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 100 200 300] /Contents <00> >>\nendobj\n',
+        'latin1',
+      ),
+    ]);
+    expect(hasDigitalSignature(signed)).toBe(true);
+  });
+});
+
+describe('documentAuthenticity', () => {
+  it('distingue la firma, el código de verificación y nada', async () => {
+    const pdf = await makePdf(1);
+    expect(documentAuthenticity(pdf, ['Informe de vida laboral'])).toBe('none');
+    expect(
+      documentAuthenticity(pdf, [
+        'Puede comprobar su autenticidad mediante el Código Electrónico de Autenticidad en la Sede Electrónica de la Seguridad Social, a través del Servicio de Verificación de Integridad de Documentos.',
+      ]),
+    ).toBe('code');
+    expect(documentAuthenticity(pdf, ['CSV: GEN-1a2b-3c4d'])).toBe('code');
+    expect(documentAuthenticity(await makeSignedPdf(1), [])).toBe('signature');
   });
 });
