@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.env
+**/data
+**/coverage
+backups
+referencias
+packages/templates/preview
+docs/capturas
+.git
+.claude
+PLAN.md
+PROPUESTA.md

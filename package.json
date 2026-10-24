@@ -21,6 +21,9 @@
     "db:down": "docker compose down",
     "user:create": "pnpm --filter @docunex/api user:create",
     "feedback:list": "pnpm --filter @docunex/api feedback:list",
+    "storage:encrypt": "pnpm --filter @docunex/api storage:encrypt",
+    "backup": "scripts/backup.sh",
+    "restore": "scripts/restore.sh",
     "build:packages": "pnpm --filter \"@docunex/templates...\" build"
   },
   "devDependencies": {
