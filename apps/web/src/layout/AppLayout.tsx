@@ -1,11 +1,11 @@
 import {
-  ActionIcon,
   AppShell,
   Badge,
   Box,
   Burger,
   Button,
   Group,
+  Menu,
   NavLink,
   Stack,
   Text,
@@ -16,12 +16,15 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   IconAward,
   IconBriefcase,
+  IconChevronDown,
   IconFileStack,
   IconFiles,
   IconHome,
   IconLogout,
+  IconSettings,
   IconStack2,
   IconUser,
+  IconUserCircle,
 } from '@tabler/icons-react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useLogout, useSession } from '../auth/session';
@@ -121,31 +124,9 @@ export function AppLayout() {
               </Box>
             </Group>
           </Group>
-          <Group gap="md" wrap="nowrap">
+          <Group gap="sm" wrap="nowrap">
             <HelpMenu />
-            <Text size="sm" c="dimmed" visibleFrom="sm">
-              {user?.email}
-            </Text>
-            <Button
-              variant="default"
-              leftSection={<IconLogout size={18} />}
-              onClick={() => logout.mutate()}
-              loading={logout.isPending}
-              visibleFrom="xs"
-            >
-              Cerrar sesión
-            </Button>
-            {/* En móvil solo cabe el icono. */}
-            <ActionIcon
-              variant="default"
-              size="input-md"
-              aria-label="Cerrar sesión"
-              onClick={() => logout.mutate()}
-              loading={logout.isPending}
-              hiddenFrom="xs"
-            >
-              <IconLogout size={20} />
-            </ActionIcon>
+            <UserMenu email={user?.email ?? ''} onLogout={() => logout.mutate()} />
           </Group>
         </Group>
       </AppShell.Header>
@@ -193,5 +174,39 @@ export function AppLayout() {
         </Box>
       </AppShell.Main>
     </AppShell>
+  );
+}
+
+/** Menú del usuario en la cabecera: su cuenta y cerrar la sesión. */
+function UserMenu({ email, onLogout }: { email: string; onLogout: () => void }) {
+  return (
+    <Menu position="bottom-end" shadow="md" width={260}>
+      <Menu.Target>
+        <Button
+          variant="default"
+          leftSection={<IconUserCircle size={20} aria-hidden />}
+          rightSection={<IconChevronDown size={16} aria-hidden />}
+          aria-label={`Tu cuenta (${email})`}
+          maw={{ base: 'auto', sm: 340 }}
+        >
+          <Box
+            component="span"
+            visibleFrom="sm"
+            style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            {email}
+          </Box>
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label hiddenFrom="sm">{email}</Menu.Label>
+        <Menu.Item component={Link} to="/cuenta" leftSection={<IconSettings size={18} />}>
+          Tu cuenta
+        </Menu.Item>
+        <Menu.Item leftSection={<IconLogout size={18} />} onClick={onLogout}>
+          Cerrar sesión
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
   );
 }
