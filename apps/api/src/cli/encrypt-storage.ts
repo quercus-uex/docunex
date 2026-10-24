@@ -36,6 +36,9 @@ async function main() {
   console.log(`Ficheros en claro ${verb}: ${result.encrypted}`);
   console.log(`Ficheros con una clave anterior ${verb} de nuevo: ${result.reencrypted}`);
   console.log(`Ya cifrados con la clave actual: ${result.unchanged}`);
+  console.log(
+    `Temporales de más de una hora ${dryRun ? 'que se borrarían' : 'borrados'}: ${result.removedTemporaries}`,
+  );
   for (const { file, error } of result.failed) console.error(`Error en ${file}: ${error}`);
   if (result.failed.length > 0) {
     console.error(`${result.failed.length} ficheros con errores: vuelve a ejecutar el comando.`);

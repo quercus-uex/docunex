@@ -259,7 +259,9 @@ y bórralo después).
 
 `restore.sh` comprueba las sumas, pide confirmación (o `--yes`), vacía y carga la base de datos en una
 sola transacción (si falla, queda como estaba) y restaura los ficheros apartando los actuales a
-`STORAGE_DIR/.antes-de-restaurar-<fecha>` (bórralo cuando compruebes que todo funciona). La aplicación
+`STORAGE_DIR/.antes-de-restaurar-<fecha>`. **Borra ese directorio en cuanto compruebes que todo
+funciona**: guarda los ficheros que había antes de restaurar, incluidos los de cuentas que se borraron
+después de la copia, y no lo quita nadie más (las copias lo excluyen). La aplicación
 necesita la clave con la que se cifraron los ficheros de la copia (como actual o en
 `STORAGE_ENCRYPTION_KEY_PREVIOUS`).
 

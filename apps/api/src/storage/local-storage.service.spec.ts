@@ -1,6 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
-import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buffer, text } from 'node:stream/consumers';
@@ -71,6 +71,34 @@ describe.each([
     expect(await text(stream)).toBe('%PDF antiguo');
   });
 
+  it('si falla la escritura no deja el temporal', async () => {
+    await mkdir(path.join(root, 'user-3/ocupado.pdf'), { recursive: true });
+    await expect(storage.put('user-3/ocupado.pdf', Buffer.from('x'))).rejects.toThrow();
+    expect(await readdir(path.join(root, 'user-3'))).toEqual(['ocupado.pdf']);
+  });
+
+  it('borra todos los ficheros de un usuario, también los que no apunta nada', async () => {
+    const userId = randomUUID();
+    const otherId = randomUUID();
+    await storage.put(`${userId}/originals/a.pdf`, Buffer.from('a'));
+    await storage.put(`${userId}/packages/p/0.pdf`, Buffer.from('p'));
+    await writeFile(path.join(root, userId, 'originals', 'a.pdf.123.tmp'), 'temporal');
+    await storage.put(`${otherId}/originals/a.pdf`, Buffer.from('otro'));
+
+    await storage.deleteUserFiles(userId);
+    expect(await readdir(root)).not.toContain(userId);
+    expect((await storage.read(`${otherId}/originals/a.pdf`)).toString()).toBe('otro');
+    // Sin ficheros no falla.
+    await expect(storage.deleteUserFiles(userId)).resolves.toBeUndefined();
+  });
+
+  it.each(['', '..', '.', 'user-1', '../fuera', `${randomUUID()}/..`])(
+    'no borra nada con el usuario %j',
+    async (userId) => {
+      await expect(storage.deleteUserFiles(userId)).rejects.toThrow('no válido');
+    },
+  );
+
   it.each(['../fuera.pdf', 'a/../../b', '/absoluta', 'a//b', 'a/./b', ''])(
     'rechaza la clave %j',
     async (key) => {
@@ -140,5 +168,36 @@ describe('LocalStorageService con cifrado', () => {
     await expect(
       storageFor(dir, { STORAGE_ENCRYPTION_KEY: KEY }).read('u/pdf/b.pdf'),
     ).rejects.toThrow('no está configurada');
+  });
+  it('borra los temporales de más de una hora que dejaron escrituras interrumpidas', async () => {
+    const dir = path.join(root, 'temporales');
+    await storageFor(dir).put('u/pdf/a.pdf', Buffer.from('a'));
+    const stale = path.join(dir, 'u/pdf/a.pdf.viejo.tmp');
+    const recent = path.join(dir, 'u/pdf/a.pdf.reciente.tmp');
+    await writeFile(stale, 'resto');
+    await writeFile(recent, 'en curso');
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
+    await utimes(stale, twoHoursAgo, twoHoursAgo);
+
+    const keys = new StorageKeyring(parseStorageKey(KEY));
+    expect(await encryptFiles(dir, keys, { dryRun: true })).toMatchObject({
+      encrypted: 1,
+      removedTemporaries: 1,
+    });
+    expect((await readdir(path.join(dir, 'u/pdf'))).sort()).toEqual([
+      'a.pdf',
+      'a.pdf.reciente.tmp',
+      'a.pdf.viejo.tmp',
+    ]);
+    expect(await encryptFiles(dir, keys)).toMatchObject({
+      encrypted: 1,
+      removedTemporaries: 1,
+      failed: [],
+    });
+    // Ni el temporal viejo ni el de la propia pasada quedan; el reciente puede estar en uso.
+    expect((await readdir(path.join(dir, 'u/pdf'))).sort()).toEqual([
+      'a.pdf',
+      'a.pdf.reciente.tmp',
+    ]);
   });
 });

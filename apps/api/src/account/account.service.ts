@@ -200,6 +200,12 @@ export class AccountService {
         this.logger.error(`No se pudo borrar ${key} de la cuenta eliminada: ${String(error)}`);
       }
     }
+    // Y lo que no apuntan las tablas: ficheros de trabajos a medias o fallidos y temporales.
+    try {
+      await this.storage.deleteUserFiles(userId);
+    } catch (error) {
+      this.logger.error(`No se pudo borrar el directorio de la cuenta eliminada: ${String(error)}`);
+    }
     this.logger.log(`Cuenta ${userId} eliminada con ${keys.length} ficheros`);
     await this.mail.send({ to: user.email, ...accountDeletedMail() });
   }

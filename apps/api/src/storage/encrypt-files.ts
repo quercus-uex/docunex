@@ -12,7 +12,12 @@ export interface EncryptFilesResult {
   unchanged: number;
   /** No se han podido leer o han cambiado mientras tanto (se reintentan en la siguiente pasada). */
   failed: { file: string; error: string }[];
+  /** Temporales de más de una hora que se han borrado (restos de escrituras interrumpidas). */
+  removedTemporaries: number;
 }
+
+/** Un temporal con esta antigüedad ya no es de una escritura en curso. */
+const STALE_TEMPORARY_MS = 60 * 60_000;
 
 /**
  * Cifra con la clave actual todos los ficheros de un directorio de almacenamiento: los que estaban en
@@ -27,9 +32,16 @@ export async function encryptFiles(
 ): Promise<EncryptFilesResult> {
   const current = keys.current;
   if (!current) throw new Error('Falta STORAGE_ENCRYPTION_KEY');
-  const result: EncryptFilesResult = { encrypted: 0, reencrypted: 0, unchanged: 0, failed: [] };
+  const result: EncryptFilesResult = {
+    encrypted: 0,
+    reencrypted: 0,
+    unchanged: 0,
+    failed: [],
+    removedTemporaries: 0,
+  };
+  const { files, temporaries } = await listFiles(root);
 
-  for (const file of await listFiles(root)) {
+  for (const file of files) {
     try {
       const before = await stat(file);
       const data = await readFile(file);
@@ -42,14 +54,19 @@ export async function encryptFiles(
       const plain = keyId ? decrypt(data, keys) : data;
       if (!dryRun) {
         const temporary = `${file}.${randomUUID()}.tmp`;
-        await writeFile(temporary, encrypt(plain, current));
-        // Si la aplicación lo ha cambiado mientras tanto, no se pisa su versión.
-        const after = await stat(file);
-        if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
-          await rm(temporary, { force: true });
-          throw new Error('ha cambiado durante el proceso');
+        let renamed = false;
+        try {
+          await writeFile(temporary, encrypt(plain, current));
+          // Si la aplicación lo ha cambiado mientras tanto, no se pisa su versión.
+          const after = await stat(file);
+          if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
+            throw new Error('ha cambiado durante el proceso');
+          }
+          await rename(temporary, file);
+          renamed = true;
+        } finally {
+          if (!renamed) await rm(temporary, { force: true });
         }
-        await rename(temporary, file);
       }
       if (keyId) result.reencrypted++;
       else result.encrypted++;
@@ -57,18 +74,34 @@ export async function encryptFiles(
       result.failed.push({ file: path.relative(root, file), error: (error as Error).message });
     }
   }
+
+  // Temporales que dejaron escrituras interrumpidas (de la aplicación o de una pasada anterior).
+  for (const temporary of temporaries) {
+    try {
+      const { mtimeMs } = await stat(temporary);
+      if (Date.now() - mtimeMs < STALE_TEMPORARY_MS) continue;
+      if (!dryRun) await rm(temporary, { force: true });
+      result.removedTemporaries++;
+    } catch {
+      // Ya no existe: lo ha terminado de escribir o borrado quien lo creó.
+    }
+  }
   return result;
 }
 
-async function listFiles(root: string): Promise<string[]> {
+async function listFiles(root: string): Promise<{ files: string[]; temporaries: string[] }> {
   const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return [];
       throw error;
     },
   );
-  return entries
-    .filter((entry) => entry.isFile() && !entry.name.endsWith('.tmp'))
+  const all = entries
+    .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name))
     .sort();
+  return {
+    files: all.filter((file) => !file.endsWith('.tmp')),
+    temporaries: all.filter((file) => file.endsWith('.tmp')),
+  };
 }

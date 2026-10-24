@@ -19,6 +19,8 @@ import { StorageService } from './storage.service.js';
 
 const KEY_PATTERN = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?(\/[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?)*$/;
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Ficheros en disco bajo `STORAGE_DIR`. Si hay `STORAGE_ENCRYPTION_KEY`, se cifran al guardarlos
  * (ver `encryption.ts`); los ficheros antiguos sin cifrar se siguen leyendo.
@@ -44,8 +46,13 @@ export class LocalStorageService extends StorageService {
     await mkdir(path.dirname(target), { recursive: true });
     // Escritura atómica: un fichero a medias nunca queda con el nombre definitivo.
     const temporary = `${target}.${randomUUID()}.tmp`;
-    await writeFile(temporary, this.keys.current ? encrypt(data, this.keys.current) : data);
-    await rename(temporary, target);
+    try {
+      await writeFile(temporary, this.keys.current ? encrypt(data, this.keys.current) : data);
+      await rename(temporary, target);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
   }
 
   async read(key: string): Promise<Buffer> {
@@ -76,6 +83,12 @@ export class LocalStorageService extends StorageService {
 
   async delete(key: string): Promise<void> {
     await rm(this.resolve(key), { force: true });
+  }
+
+  async deleteUserFiles(userId: string): Promise<void> {
+    // Solo un UUID: nada de rutas ni de borrar el directorio raíz por error.
+    if (!UUID_PATTERN.test(userId)) throw new Error(`Usuario no válido: ${userId}`);
+    await rm(path.join(this.root, userId), { recursive: true, force: true });
   }
 
   private resolve(key: string): string {

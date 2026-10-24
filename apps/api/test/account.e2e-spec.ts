@@ -5,11 +5,15 @@ import {
   type ProcedureDto,
   type UploadResult,
 } from '@docunex/shared';
+import { ConfigService } from '@nestjs/config';
+import { stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import request from 'supertest';
 import type TestAgent from 'supertest/lib/agent.js';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuthService } from '../src/auth/auth.service.js';
+import type { Env } from '../src/config/env.js';
 import { PackageFile } from '../src/generation/package-file.entity.js';
 import { Package } from '../src/generation/package.entity.js';
 import { StorageService } from '../src/storage/storage.service.js';
@@ -276,6 +280,15 @@ describe('Tu cuenta: exportar y borrar (e2e)', () => {
       profiles: 1,
     });
 
+    // Ficheros que no apunta ninguna tabla: de un trabajo a medias y un temporal.
+    const storage = app.get(StorageService);
+    const storageDir = app.get<ConfigService<Env, true>>(ConfigService).get('STORAGE_DIR', {
+      infer: true,
+    });
+    await storage.put(`${userId}/packages/a-medias/0.pdf`, Buffer.from('a medias'));
+    await writeFile(path.join(storageDir, userId, 'pdf', 'x.pdf.1234.tmp'), 'temporal');
+    await storage.put(`${otherId}/pdf/otro.pdf`, Buffer.from('del otro usuario'));
+
     const response = await agent
       .delete('/api/account')
       .send({ confirmation: PASSWORD })
@@ -292,9 +305,10 @@ describe('Tu cuenta: exportar y borrar (e2e)', () => {
     );
     expect(links).toBe(0);
 
-    const storage = app.get(StorageService);
     expect(storageKeys.length).toBeGreaterThanOrEqual(5);
     for (const key of storageKeys) await expect(storage.read(key)).rejects.toThrow();
+    await expect(stat(path.join(storageDir, userId))).rejects.toThrow('ENOENT');
+    expect((await storage.read(`${otherId}/pdf/otro.pdf`)).toString()).toBe('del otro usuario');
 
     // El otro usuario sigue intacto.
     expect(await rowsOf(dataSource, otherId)).toMatchObject({ positions: 1 });
