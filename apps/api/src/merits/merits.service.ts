@@ -58,6 +58,29 @@ export class MeritsService {
     return this.get(userId, id);
   }
 
+  /** Crea varios méritos a la vez (p. ej. los aceptados de una importación): todos o ninguno. */
+  async createMany(userId: string, inputs: MeritInputData[]): Promise<MeritDto[]> {
+    await this.assertOwnDocuments(userId, [
+      ...new Set(inputs.flatMap((input) => input.documentIds)),
+    ]);
+    const ids = await this.dataSource.transaction(async (manager) => {
+      const created: string[] = [];
+      for (const input of inputs) {
+        const merit = await manager.save(manager.create(Merit, { userId, ...derived(input) }));
+        await replaceDocuments(manager.getRepository(MeritDocument), merit.id, input.documentIds);
+        created.push(merit.id);
+      }
+      return created;
+    });
+    const merits = await this.merits.find({
+      where: { userId, id: In(ids) },
+      relations: { documents: { document: true } },
+      order: { documents: { position: 'ASC' } },
+    });
+    const byId = new Map(merits.map((merit) => [merit.id, merit]));
+    return ids.map((id) => toMeritDto(byId.get(id)!));
+  }
+
   /** Sustituye el mérito completo, incluida la lista de justificantes. */
   async update(userId: string, id: string, input: MeritInputData): Promise<MeritDto> {
     const merit = await this.findOwned(userId, id);

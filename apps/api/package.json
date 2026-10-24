@@ -33,6 +33,7 @@
     "cookie-parser": "^1.4.7",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
+    "fast-xml-parser": "^5.11.2",
     "mupdf": "^1.28.1",
     "node-html-parser": "^9.0.4",
     "nodemailer": "^10.2.1",
