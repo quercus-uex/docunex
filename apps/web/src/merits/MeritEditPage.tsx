@@ -26,13 +26,14 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconArrowLeft, IconTrash } from '@tabler/icons-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Controller, FormProvider, type Resolver, useForm, useWatch } from 'react-hook-form';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { applyServerErrors } from '../api/validation';
 import { useMerit, useSaveMerit } from './api';
 import { DeleteMeritModal } from './DeleteMeritModal';
+import { isMeritPrefill, markImportDone, type MeritPrefill } from './import/importSession';
 import { MeritDocumentsField } from './MeritDocumentsField';
 import { MeritFields } from './MeritFields';
 
@@ -40,6 +41,7 @@ import { MeritFields } from './MeritFields';
 export function MeritEditPage() {
   const { id } = useParams();
   const [params] = useSearchParams();
+  const { state } = useLocation();
   const { data: merit, isPending, error } = useMerit(id);
 
   if (id === undefined) {
@@ -49,7 +51,15 @@ export function MeritEditPage() {
         <Problem title="Tipo de mérito desconocido">Vuelve a la lista y elige un tipo.</Problem>
       );
     }
-    return <MeritEditor def={getMeritType(type)} merit={null} />;
+    const prefill = isMeritPrefill(state) ? state.prefill : undefined;
+    return (
+      <MeritEditor
+        key={prefill?.importKey ?? type}
+        def={getMeritType(type)}
+        merit={null}
+        prefill={prefill}
+      />
+    );
   }
   if (isPending) {
     return (
@@ -92,7 +102,16 @@ interface FormValues {
 
 type FormOutput = Omit<MeritInputData, 'type'>;
 
-function MeritEditor({ def, merit }: { def: AnyMeritTypeDef; merit: MeritDto | null }) {
+function MeritEditor({
+  def,
+  merit,
+  prefill,
+}: {
+  def: AnyMeritTypeDef;
+  merit: MeritDto | null;
+  /** Datos propuestos por una importación (p. ej. del CVN), pendientes de completar. */
+  prefill?: MeritPrefill['prefill'];
+}) {
   const navigate = useNavigate();
   const save = useSaveMerit();
   const [deleting, setDeleting] = useState(false);
@@ -111,7 +130,11 @@ function MeritEditor({ def, merit }: { def: AnyMeritTypeDef; merit: MeritDto | n
   const form = useForm<FormValues, unknown, FormOutput>({
     resolver,
     defaultValues: {
-      data: merit ? toFormValues(def.fieldDefs, merit.data) : emptyFormValues(def.fieldDefs),
+      data: merit
+        ? toFormValues(def.fieldDefs, merit.data)
+        : prefill
+          ? toFormValues(def.fieldDefs, prefill.data)
+          : emptyFormValues(def.fieldDefs),
       notes: merit?.notes ?? '',
       documentIds: merit?.documents.map((document) => document.id) ?? [],
     },
@@ -121,8 +144,14 @@ function MeritEditor({ def, merit }: { def: AnyMeritTypeDef; merit: MeritDto | n
     handleSubmit,
     register,
     setError,
+    trigger,
     formState: { errors, isDirty },
   } = form;
+
+  // Con datos importados se marcan desde el principio los campos que faltan.
+  useEffect(() => {
+    if (prefill) void trigger('data');
+  }, [prefill, trigger]);
 
   const submit = handleSubmit((values) =>
     save.mutate(
@@ -130,7 +159,12 @@ function MeritEditor({ def, merit }: { def: AnyMeritTypeDef; merit: MeritDto | n
       {
         onSuccess: () => {
           notifications.show({ color: 'green', message: 'Mérito guardado' });
-          void navigate('/meritos');
+          if (prefill) {
+            markImportDone(prefill.importKey);
+            void navigate('/meritos', { state: { resumeImport: true } });
+          } else {
+            void navigate('/meritos');
+          }
         },
         onError: (error) => {
           if (!applyServerErrors(error, setError)) {
@@ -172,6 +206,12 @@ function MeritEditor({ def, merit }: { def: AnyMeritTypeDef; merit: MeritDto | n
             </Group>
           </Group>
           {def.description && <Text c="dimmed">{def.description}</Text>}
+          {prefill && (
+            <Alert color="blue" variant="light">
+              Datos leídos de tu CVN. Completa los campos marcados en rojo, revisa el resto y
+              guárdalo.
+            </Alert>
+          )}
 
           {Object.keys(def.fieldDefs).length > 0 && (
             <Paper withBorder p="md">
