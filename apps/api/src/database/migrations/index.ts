@@ -9,6 +9,7 @@ import { DocumentAnalysis1792845116137 } from './1792845116137-DocumentAnalysis.
 import { FeedbackAndPreferences1792856486952 } from './1792856486952-FeedbackAndPreferences.js';
 import { DocumentExpiry1792856757935 } from './1792856757935-DocumentExpiry.js';
 import { AccountsAndAccess1792856837632 } from './1792856837632-AccountsAndAccess.js';
+import { DocumentExpiryReview1792859043526 } from './1792859043526-DocumentExpiryReview.js';
 
 /** Todas las migraciones, en orden. Añade aquí cada migración generada. */
 export const migrations: Function[] = [
@@ -23,4 +24,5 @@ export const migrations: Function[] = [
   FeedbackAndPreferences1792856486952,
   DocumentExpiry1792856757935,
   AccountsAndAccess1792856837632,
+  DocumentExpiryReview1792859043526,
 ];

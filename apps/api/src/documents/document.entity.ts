@@ -57,6 +57,13 @@ export class Document extends UserOwnedEntity {
   @Column({ type: 'date', nullable: true })
   expiresAt: string | null;
 
+  /**
+   * Cuándo decidió el usuario la caducidad (puso una fecha o la dejó vacía a propósito). Hasta
+   * entonces, la leída en el documento sigue sirviendo para avisar (`pendingReadExpiry`).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  expiryReviewedAt: Date | null;
+
   /** Lo que se deduce de su texto (tipo, nombre, fecha, nº de la Seguridad Social, DNI). */
   @Column({ type: 'jsonb', nullable: true })
   analysis: DocumentAnalysis | null;

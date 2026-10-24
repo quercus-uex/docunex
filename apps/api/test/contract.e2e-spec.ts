@@ -13,7 +13,7 @@ import type TestAgent from 'supertest/lib/agent.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractPageTexts } from '../src/pdf/text.js';
 import { createTestApp, loginAs, type TestApp, waitFor } from './support/app.js';
-import { makePdf, makeSignedPdf } from './support/fixtures.js';
+import { makePdf, makeSignedPdf, makeTextPdf } from './support/fixtures.js';
 
 type ContractDto = ProcedureDtoOf<'contract_formalization'>;
 
@@ -294,6 +294,70 @@ describe('Formalización del contrato (e2e)', () => {
     expect((await validation()).warnings.map((issue) => issue.code)).not.toContain(
       'DOCUMENT_EXPIRED',
     );
+  });
+
+  it('la caducidad leída sigue avisando hasta que el usuario decide la caducidad', async () => {
+    const expiredWarnings = async () =>
+      (
+        (await agent.get(`/api/procedures/${procedure.id}/validation`).expect(200))
+          .body as ValidationResult
+      ).warnings.filter((issue) => issue.code === 'DOCUMENT_EXPIRED');
+    const dni = await upload(
+      'DNI caducado',
+      'identity',
+      await makeTextPdf(
+        'ESPAÑA DOCUMENTO NACIONAL DE IDENTIDAD APELLIDOS FERNÁNDEZ GÓMEZ NOMBRE LUCÍA SEXO F NACIONALIDAD ESP FECHA DE NACIMIENTO 14 03 1995 VALIDEZ 12 05 2025 DNI 12345678Z',
+      ),
+    );
+    expect(dni).toMatchObject({ expiresAt: null, detected: { expiresAt: '2025-05-12' } });
+    await agent
+      .put(`/api/procedures/${procedure.id}/documents/identity`)
+      .send({ documentIds: [dni.id] })
+      .expect(200);
+    const read = (name: string) => [
+      {
+        code: 'DOCUMENT_EXPIRED',
+        message: `Según lo que hemos leído en "${name}", tu DNI caducó el 12/05/2025. Aporta el DNI renovado o el resguardo de la renovación.`,
+        documentId: dni.id,
+        slot: 'identity',
+      },
+    ];
+    expect(await expiredWarnings()).toEqual(read('DNI caducado'));
+
+    // Descartar la propuesta o renombrarlo no decide la caducidad: el aviso sigue.
+    const { body: dismissed } = await agent
+      .post(`/api/documents/${dni.id}/suggestion/dismiss`)
+      .expect(200);
+    expect(dismissed).toMatchObject({ suggestion: null, detected: { expiresAt: '2025-05-12' } });
+    expect(await expiredWarnings()).toEqual(read('DNI caducado'));
+    const { body: renamed } = await agent
+      .patch(`/api/documents/${dni.id}`)
+      .send({ name: 'DNI de Lucía', kind: 'identity', issuedAt: '2015-05-12' })
+      .expect(200);
+    expect(renamed).toMatchObject({ detected: { expiresAt: '2025-05-12' } });
+    expect(await expiredWarnings()).toEqual(read('DNI de Lucía'));
+
+    // Poner otra fecha la sustituye; dejarla vacía a propósito, también.
+    const { body: renewed } = await agent
+      .patch(`/api/documents/${dni.id}`)
+      .send({ expiresAt: '2035-05-12' })
+      .expect(200);
+    expect(renewed).toMatchObject({ expiresAt: '2035-05-12', detected: { expiresAt: null } });
+    expect(await expiredWarnings()).toEqual([]);
+    const { body: permanent } = await agent
+      .patch(`/api/documents/${dni.id}`)
+      .send({ expiresAt: null })
+      .expect(200);
+    expect(permanent).toMatchObject({ expiresAt: null, detected: { expiresAt: null } });
+    expect(await expiredWarnings()).toEqual([]);
+    // Y sigue decidida aunque después se edite otra cosa.
+    await agent.patch(`/api/documents/${dni.id}`).send({ name: 'DNI' }).expect(200);
+    expect(await expiredWarnings()).toEqual([]);
+
+    await agent
+      .put(`/api/procedures/${procedure.id}/documents/identity`)
+      .send({ documentIds: [documents.DNI!.id] })
+      .expect(200);
   });
 
   it('la plaza muestra sus trámites', async () => {

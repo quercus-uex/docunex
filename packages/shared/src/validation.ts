@@ -120,6 +120,23 @@ function formatDate(iso: string): string {
 }
 
 /**
+ * Caducidad con la que se valida un documento: la que ha puesto el usuario o, si no ha decidido
+ * ninguna, la leída en un documento de identidad o de residencia (`confirmed: false`).
+ */
+export function effectiveExpiry(
+  document: Pick<ValidationDocument, 'kind' | 'expiresAt' | 'detected'>,
+): {
+  expiresAt: string | null;
+  confirmed: boolean;
+} {
+  if (document.expiresAt) return { expiresAt: document.expiresAt, confirmed: true };
+  const read = EXPIRING_KINDS.includes(document.kind)
+    ? (document.detected.expiresAt ?? null)
+    : null;
+  return { expiresAt: read, confirmed: false };
+}
+
+/**
  * Aviso si un documento de identidad o de residencia está caducado (o caduca pronto) cuando se va a
  * presentar el trámite: en la fecha del trámite o hoy, la que sea posterior. Usa la caducidad que ha
  * confirmado el usuario o, si no hay, la leída en el documento (y entonces lo dice: puede ser un error
@@ -130,10 +147,7 @@ export function expiryWarning(
   dates: { date: string | null; today?: string },
   slot?: string,
 ): ValidationIssue | null {
-  const confirmed = document.expiresAt;
-  const expiresAt =
-    confirmed ??
-    (EXPIRING_KINDS.includes(document.kind) ? (document.detected.expiresAt ?? null) : null);
+  const { expiresAt, confirmed } = effectiveExpiry(document);
   const today = dates.today ?? dates.date;
   if (!expiresAt || !today) return null;
   const reference = dates.date && dates.date > today ? dates.date : today;

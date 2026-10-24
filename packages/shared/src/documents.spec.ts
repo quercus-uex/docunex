@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type DocumentDto, slotCandidates } from './documents.js';
+import { type DocumentDto, pendingReadExpiry, slotCandidates } from './documents.js';
 
 type Candidate = Parameters<typeof slotCandidates>[0][number];
 
@@ -51,5 +51,25 @@ describe('slotCandidates', () => {
       ['transcript'],
     );
     expect(ids(result)).toEqual(['certificacion', 'parece-certificacion', 'parece-titulo']);
+  });
+});
+
+describe('pendingReadExpiry', () => {
+  it('la caducidad leída cuenta mientras el usuario no decida la caducidad', () => {
+    expect(pendingReadExpiry({ expiresAt: null, expiryReviewed: false }, '2026-01-31')).toBe(
+      '2026-01-31',
+    );
+    expect(pendingReadExpiry({ expiresAt: null, expiryReviewed: false }, undefined)).toBeNull();
+  });
+
+  it('deja de contar si el usuario pone una fecha o la deja vacía a propósito', () => {
+    expect(pendingReadExpiry({ expiresAt: '2031-05-12', expiryReviewed: true }, '2026-01-31')).toBe(
+      null,
+    );
+    expect(pendingReadExpiry({ expiresAt: null, expiryReviewed: true }, '2026-01-31')).toBeNull();
+    // Documentos de antes de registrar la decisión que ya tenían fecha.
+    expect(
+      pendingReadExpiry({ expiresAt: '2031-05-12', expiryReviewed: false }, '2026-01-31'),
+    ).toBe(null);
   });
 });

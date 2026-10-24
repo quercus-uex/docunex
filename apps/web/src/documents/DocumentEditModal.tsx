@@ -21,7 +21,7 @@ import {
 import { DateInput } from '@mantine/dates';
 import { notifications } from '@mantine/notifications';
 import { IconBulb } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { applyServerErrors } from '../api/validation';
 import { formatBytes, formatIsoDate } from '../utils/format';
@@ -44,8 +44,19 @@ export function DocumentEditModal({
   );
 }
 
-/** «Sugerido: … · Usar», bajo un campo cuyo valor propuesto no coincide con el actual. */
-function Suggested({ children, onUse }: { children: ReactNode; onUse: () => void }) {
+/**
+ * «Sugerido: … · Usar», bajo un campo cuyo valor propuesto no coincide con el actual; `extra`, otra
+ * acción tras «Usar».
+ */
+function Suggested({
+  children,
+  onUse,
+  extra,
+}: {
+  children: ReactNode;
+  onUse: () => void;
+  extra?: ReactNode;
+}) {
   return (
     <Group gap={6} wrap="nowrap" align="flex-start" mt={4}>
       <IconBulb
@@ -59,6 +70,7 @@ function Suggested({ children, onUse }: { children: ReactNode; onUse: () => void
         <Anchor component="button" type="button" size="sm" fw={600} onClick={onUse}>
           Usar
         </Anchor>
+        {extra && <> · {extra}</>}
       </Text>
     </Group>
   );
@@ -91,10 +103,27 @@ function EditForm({ document, onClose }: { document: DocumentDto; onClose: () =>
   const use = { shouldDirty: true, shouldValidate: true } as const;
   // Solo caducan los documentos de identidad y de residencia.
   const expires = EXPIRING_KINDS.includes(kind);
+  // Caducidad leída en el documento que aún no ha decidido el usuario: sigue avisando aunque cambie
+  // otros datos, así que la caducidad solo se envía si el usuario la toca (o usa la leída).
+  const readExpiry = suggestion?.expiresAt ?? document.detected.expiresAt;
+  const [expiryDecided, setExpiryDecided] = useState(false);
+  const decideExpiry = (value: string | null) => {
+    setValue('expiresAt', value, use);
+    setExpiryDecided(true);
+  };
 
-  const submit = handleSubmit((input) =>
+  const submit = handleSubmit(({ expiresAt: newExpiry, ...input }) =>
     update.mutate(
-      { id: document.id, input: { ...input, expiresAt: expires ? input.expiresAt : null } },
+      {
+        id: document.id,
+        input: {
+          ...input,
+          ...(expires
+            ? expiryDecided && { expiresAt: newExpiry }
+            : // Un documento que no caduca no tiene fecha de caducidad.
+              document.expiresAt !== null && { expiresAt: null }),
+        },
+      },
       {
         onSuccess: () => {
           notifications.show({ color: 'green', message: 'Documento actualizado' });
@@ -187,15 +216,38 @@ function EditForm({ document, onClose }: { document: DocumentDto; onClose: () =>
                   valueFormat="DD/MM/YYYY"
                   clearable
                   value={field.value}
-                  onChange={field.onChange}
+                  onChange={(value) => {
+                    field.onChange(value);
+                    setExpiryDecided(true);
+                  }}
                   error={errors.expiresAt?.message}
                 />
               )}
             />
-            {suggestion?.expiresAt && suggestion.expiresAt !== expiresAt && (
-              <Suggested onUse={() => setValue('expiresAt', suggestion.expiresAt, use)}>
-                {formatIsoDate(suggestion.expiresAt)}
+            {readExpiry && readExpiry !== expiresAt && (
+              <Suggested
+                onUse={() => decideExpiry(readExpiry)}
+                extra={
+                  !expiryDecided && (
+                    <Anchor
+                      component="button"
+                      type="button"
+                      size="sm"
+                      fw={600}
+                      onClick={() => decideExpiry(null)}
+                    >
+                      Es permanente
+                    </Anchor>
+                  )
+                }
+              >
+                {formatIsoDate(readExpiry)}
               </Suggested>
+            )}
+            {readExpiry && expiryDecided && expiresAt === null && (
+              <Text size="sm" c="dimmed" mt={4}>
+                Se guardará como permanente.
+              </Text>
             )}
           </div>
         )}

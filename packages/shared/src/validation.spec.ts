@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MERIT_EXAMPLES } from './merits/examples.js';
 import {
+  effectiveExpiry,
   validatePciApplication,
   type ValidationDocument,
   type PciValidationInput,
@@ -215,6 +216,25 @@ describe('validatePciApplication', () => {
         }),
       ).warnings,
     ).toEqual([]);
+  });
+
+  it('effectiveExpiry: la confirmada manda; si no hay, la leída en los documentos que caducan', () => {
+    const read = { socialSecurityNumber: null, idNumber: null, expiresAt: '2026-01-31' };
+    expect(effectiveExpiry(doc('dni', { kind: 'identity', detected: read }))).toEqual({
+      expiresAt: '2026-01-31',
+      confirmed: false,
+    });
+    expect(
+      effectiveExpiry(doc('dni', { kind: 'identity', expiresAt: '2031-05-12', detected: read })),
+    ).toEqual({ expiresAt: '2031-05-12', confirmed: true });
+    expect(effectiveExpiry(doc('titulo', { kind: 'degree', detected: read }))).toEqual({
+      expiresAt: null,
+      confirmed: false,
+    });
+    expect(effectiveExpiry(doc('dni', { kind: 'identity' }))).toEqual({
+      expiresAt: null,
+      confirmed: false,
+    });
   });
 
   it('los QR del perfil acreditan la titulación', () => {

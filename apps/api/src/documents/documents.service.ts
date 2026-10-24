@@ -177,14 +177,23 @@ export class DocumentsService {
     return results;
   }
 
-  /** Cambia los datos del documento; desde ese momento ya no se le propone nada. */
+  /**
+   * Cambia los datos del documento; desde ese momento ya no se le propone nada. Solo si trae
+   * `expiresAt` (aunque sea `null`) da la caducidad por decidida: si no, la leída sigue avisando.
+   */
   async update(userId: string, id: string, input: UpdateDocumentInput): Promise<DocumentDto> {
     const document = await this.findOwned(userId, id);
-    Object.assign(document, input, { reviewedAt: new Date() });
+    const now = new Date();
+    Object.assign(document, input, { reviewedAt: now });
+    if ('expiresAt' in input) document.expiryReviewedAt = now;
     return this.toDto(userId, await this.documents.save(document));
   }
 
-  /** Descarta la propuesta de tipo, nombre o fecha del documento. */
+  /**
+   * Descarta la propuesta de tipo, nombre o fecha del documento. No decide la caducidad: si se leyó
+   * una, sigue avisando de que parece caducado (avisar no cambia el documento) hasta que el usuario
+   * ponga otra fecha o la deje vacía a propósito.
+   */
   async dismissSuggestion(userId: string, id: string): Promise<DocumentDto> {
     const document = await this.findOwned(userId, id);
     document.reviewedAt = new Date();
@@ -352,6 +361,7 @@ export class DocumentsService {
           pageCount: null,
           issuedAt: null,
           expiresAt: null,
+          expiryReviewedAt: null,
           status: 'processing',
           errorMessage: null,
           analysis: null,

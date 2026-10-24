@@ -105,6 +105,21 @@ export function expiryStatus(
 }
 
 /**
+ * Caducidad leída en el texto del documento (`read`) que sigue contando para avisar de que parece
+ * caducado: mientras el usuario no haya decidido la caducidad, es decir, no haya puesto una fecha ni
+ * la haya dejado vacía a propósito (`expiryReviewed`). Editar otros datos del documento (nombre,
+ * tipo, fecha de emisión) o descartar la propuesta no cuenta como decidirla: un aviso no cambia nada
+ * del documento, y dejar de avisar de un DNI caducado por haberlo renombrado sería peor.
+ */
+export function pendingReadExpiry(
+  document: { expiresAt: string | null; expiryReviewed: boolean },
+  read: string | null | undefined,
+): string | null {
+  if (document.expiresAt || document.expiryReviewed) return null;
+  return read ?? null;
+}
+
+/**
  * Lo que DocUNEx propone cambiar en un documento tras leer su contenido; cada campo es `null` si no
  * propone nada. El usuario lo acepta o lo descarta: nunca se aplica solo.
  */
@@ -123,8 +138,8 @@ export interface DocumentDetected {
   /** DNI o NIE (sin espacios ni guiones). */
   idNumber: string | null;
   /**
-   * Fecha de caducidad leída en el documento, mientras el usuario no la haya confirmado ni revisado
-   * el documento: sirve para avisar de que parece caducado, no para darlo por hecho.
+   * Fecha de caducidad leída en el documento, mientras el usuario no haya decidido la caducidad
+   * (`pendingReadExpiry`): sirve para avisar de que parece caducado, no para darlo por hecho.
    */
   expiresAt: string | null;
 }
