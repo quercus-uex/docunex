@@ -222,6 +222,18 @@ export const HELP_SECTIONS: HelpSection[] = [
         ),
       },
       {
+        id: 'cvn',
+        question: '¿Puedo traer mis méritos del CVN?',
+        answer: (
+          <Text>
+            Sí. En <Internal to="/meritos">Méritos</Internal>, junto a «Añadir mérito», elige
+            «Importar desde el CVN» y sube el PDF de tu currículum normalizado de la FECYT. DocUNEx
+            te propone los méritos que encuentra, marca los que ya tienes y los que necesitan algún
+            dato más, y solo añade los que tú elijas.
+          </Text>
+        ),
+      },
+      {
         id: 'puntuacion',
         question: '¿La puntuación que aparece es la definitiva?',
         answer: (

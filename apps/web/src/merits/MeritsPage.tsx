@@ -16,6 +16,7 @@ import {
   Center,
   Group,
   Loader,
+  Menu,
   Paper,
   Stack,
   Text,
@@ -24,6 +25,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import {
+  IconChevronDown,
   IconEdit,
   IconEye,
   IconFileImport,
@@ -87,25 +89,46 @@ export function MeritsPage() {
     <Stack>
       <Group justify="space-between" align="flex-end">
         <Title order={2}>Méritos</Title>
-        <Group>
-          <Button
-            variant="default"
-            leftSection={<IconEye size={16} />}
-            disabled={!merits || merits.length === 0}
-            onClick={() => setPreviewing(true)}
-          >
-            Vista previa del CV
-          </Button>
-          <Button
-            variant="default"
-            leftSection={<IconFileImport size={16} />}
-            onClick={() => setImporting(true)}
-          >
-            Importar desde el CVN
-          </Button>
-          <Button leftSection={<IconPlus size={16} />} onClick={() => setPicking(true)}>
-            Añadir mérito
-          </Button>
+        <Group gap="sm">
+          {merits && merits.length > 0 && (
+            <Button
+              variant="default"
+              leftSection={<IconEye size={16} />}
+              onClick={() => setPreviewing(true)}
+            >
+              Vista previa del CV
+            </Button>
+          )}
+          {/* Importar del CVN es otra forma de añadir: va en el mismo botón para no recargar la cabecera. */}
+          <Group gap={1} wrap="nowrap">
+            <Button
+              leftSection={<IconPlus size={16} />}
+              onClick={() => setPicking(true)}
+              style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
+            >
+              Añadir mérito
+            </Button>
+            <Menu position="bottom-end" withinPortal>
+              <Menu.Target>
+                <ActionIcon
+                  variant="filled"
+                  size="input-md"
+                  aria-label="Más formas de añadir méritos"
+                  style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
+                >
+                  <IconChevronDown size={18} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  leftSection={<IconFileImport size={16} />}
+                  onClick={() => setImporting(true)}
+                >
+                  Importar desde el CVN
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Group>
         </Group>
       </Group>
       <Text c="dimmed">
