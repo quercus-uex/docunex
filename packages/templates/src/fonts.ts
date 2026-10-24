@@ -16,7 +16,12 @@ Font.register({
 });
 Font.register({
   family: SERIF,
-  fonts: [{ src: FONT_FILES.serif }, { src: FONT_FILES.serifItalic, fontStyle: 'italic' }],
+  fonts: [
+    { src: FONT_FILES.serif },
+    { src: FONT_FILES.serifBold, fontWeight: 'bold' },
+    { src: FONT_FILES.serifItalic, fontStyle: 'italic' },
+    { src: FONT_FILES.serifBoldItalic, fontWeight: 'bold', fontStyle: 'italic' },
+  ],
 });
 
 // Sin guionado: el de react-pdf sigue reglas del inglés y parte mal las palabras en español.

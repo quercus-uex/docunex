@@ -1,5 +1,8 @@
 import {
   CV_SECTION_CODES,
+  DEFAULT_CONTRACT_DATA,
+  EMPTY_TAX_DATA,
+  type FamilyMemberData,
   getMeritType,
   MERIT_EXAMPLES,
   MERIT_TYPES,
@@ -7,6 +10,8 @@ import {
   type MeritType,
   PACKAGE_BLOCKS,
 } from '@docunex/shared';
+import { buildContractForms, type ContractProfile } from './contract/build.js';
+import type { ContractForms } from './contract/models.js';
 import { buildCvModel, type CvMeritInput, type CvModel } from './cv/model.js';
 import type { AnnexIIIModel, Applicant, IndexSheetModel, SeparatorModel } from './models.js';
 
@@ -232,3 +237,131 @@ export const EXAMPLE_SEPARATORS: SeparatorModel[] = PACKAGE_BLOCKS.slice(1).map(
   number: block.number,
   title: block.title,
 }));
+
+const familyMember = (data: Partial<FamilyMemberData>): FamilyMemberData => ({
+  lastNames: 'Fernández Gómez',
+  firstName: '',
+  relationship: 'child',
+  birthDate: null,
+  dependent: true,
+  livesWithYou: true,
+  disability: 'none',
+  reducedMobility: false,
+  adoptionDate: null,
+  exclusiveCustody: false,
+  cohabitingDescendants: null,
+  ...data,
+});
+
+/** Perfil completo para los impresos de contratación: cónyuge, dos hijos y una ascendiente. */
+export const EXAMPLE_CONTRACT_PROFILE: ContractProfile = {
+  ...EXAMPLE_APPLICANT,
+  department: 'Ingeniería de Sistemas Informáticos y Telemáticos',
+  idDocumentId: null,
+  landline: '927 000 000',
+  nationality: 'Española',
+  citizenship: 'spanish',
+  passport: null,
+  idIssuePlace: 'Cáceres',
+  idIssueDate: '2021-05-20',
+  birthPlace: 'Plasencia',
+  birthProvince: 'Cáceres',
+  maritalStatus: 'married',
+  degreeUniversity: 'Extremadura',
+  socialSecurityRegime: 'general',
+  socialSecurityNumber: '101234567837',
+  iban: 'ES9121000418450200051332',
+  bankName: 'CaixaBank, S.A.',
+  bankBranchAddress: 'Avda. de España, 1',
+  bankBranchCity: 'Cáceres',
+  bankBranchProvince: 'Cáceres',
+  bankBranchPostalCode: '10002',
+  tax: {
+    ...EMPTY_TAX_DATA,
+    familySituation: 'dependent_spouse',
+    spouseNif: '87654321X',
+    geographicMobility: true,
+    mobilityDate: '2026-10-15',
+    childSupport: 1200,
+  },
+  familyMembers: [
+    familyMember({
+      lastNames: 'Martín Ruiz',
+      firstName: 'Javier',
+      relationship: 'spouse',
+      birthDate: '1993-07-02',
+      livesWithYou: true,
+    }),
+    familyMember({ lastNames: 'Martín Fernández', firstName: 'Pablo', birthDate: '2021-04-11' }),
+    familyMember({
+      lastNames: 'Martín Fernández',
+      firstName: 'Irene',
+      birthDate: '2024-01-30',
+      adoptionDate: '2024-06-15',
+      disability: 'from33',
+      exclusiveCustody: true,
+    }),
+    familyMember({
+      lastNames: 'Gómez Sánchez',
+      firstName: 'Carmen',
+      relationship: 'ascendant',
+      birthDate: '1950-11-23',
+      dependent: false,
+      disability: 'from65',
+      reducedMobility: true,
+      cohabitingDescendants: 2,
+    }),
+  ],
+};
+
+const slotDocument = (id: string, name: string) => ({ id, name, originalIsPdf: true });
+
+/** Impresos de la formalización del contrato con todos los datos. */
+export const EXAMPLE_CONTRACT_FORMS: ContractForms = buildContractForms({
+  profile: EXAMPLE_CONTRACT_PROFILE,
+  position: {
+    code: POSITION_CODE,
+    area: 'Lenguajes y Sistemas Informáticos',
+    department: 'Ingeniería de Sistemas Informáticos y Telemáticos',
+    center: 'Escuela Politécnica',
+  },
+  data: {
+    ...DEFAULT_CONTRACT_DATA,
+    place: 'Cáceres',
+    minutesDate: '2026-10-15',
+    otherActivity: {
+      activity: 'Profesor asociado de Ciencias de la Salud',
+      destination: 'Servicio Extremeño de Salud',
+      authorizedBy: 'Rectorado de la Universidad de Extremadura',
+      authorizationDate: '2025-09-01',
+    },
+  },
+  date: '2026-10-22',
+  documents: {
+    identity: [slotDocument('dni', 'DNI')],
+    medical: [slotDocument('medical', 'Informe médico de aptitud')],
+    social_security: [slotDocument('ss', 'Informe de nº de afiliación')],
+    family_book: [slotDocument('family', 'Libro de familia')],
+    work_history: [slotDocument('work', 'Informe de vida laboral')],
+    teaching_hours: [slotDocument('hours', 'Certificado de horas de docencia')],
+    other: [
+      slotDocument('other1', 'Certificado de empadronamiento'),
+      slotDocument('other2', 'Resolución de compatibilidad anterior'),
+    ],
+  },
+});
+
+/** Los mismos impresos sin ningún dato (vista previa de un trámite recién creado). */
+export const EMPTY_CONTRACT_FORMS: ContractForms = buildContractForms({
+  profile: {
+    ...(Object.fromEntries(
+      Object.keys(EXAMPLE_CONTRACT_PROFILE).map((key) => [key, null]),
+    ) as unknown as ContractProfile),
+    tax: EMPTY_TAX_DATA,
+    familyMembers: [],
+  },
+  position: { code: null, area: null, department: null, center: null },
+  data: { ...DEFAULT_CONTRACT_DATA, category: null },
+  date: null,
+  documents: {},
+});
