@@ -107,6 +107,16 @@ export const createProcedureSchema = z.object({
 export type CreateProcedureInput = z.input<typeof createProcedureSchema>;
 
 /**
+ * Cuerpo de `POST /procedures/:id/duplicate`: reutilizar una solicitud PCI para otra convocatoria. La
+ * plaza nueva se elige al copiarla; lo propio de la convocatoria (fecha, plazo, textos) no se copia.
+ */
+export const duplicateProcedureSchema = z.object({
+  positionId: z.uuid('Elige la plaza de la nueva convocatoria'),
+});
+
+export type DuplicateProcedureInput = z.input<typeof duplicateProcedureSchema>;
+
+/**
  * Cuerpo de `PATCH /procedures/:id`. `data` se fusiona con los datos guardados (las claves que no se
  * envían se conservan) y el resultado se valida con el esquema de su tipo.
  */

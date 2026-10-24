@@ -4,11 +4,13 @@ import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.js';
 import { DatabaseModule } from './database/database.module.js';
 import { DocumentsModule } from './documents/documents.module.js';
+import { FeedbackModule } from './feedback/feedback.module.js';
 import { HealthController } from './health/health.controller.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { GenerationModule } from './generation/generation.module.js';
 import { MeritsModule } from './merits/merits.module.js';
 import { PositionsModule } from './positions/positions.module.js';
+import { PreferencesModule } from './preferences/preferences.module.js';
 import { ProceduresModule } from './procedures/procedures.module.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { StorageModule } from './storage/storage.module.js';
@@ -30,6 +32,8 @@ import { UsersModule } from './users/users.module.js';
     GenerationModule,
     ProceduresModule,
     UexModule,
+    FeedbackModule,
+    PreferencesModule,
   ],
   controllers: [HealthController],
 })

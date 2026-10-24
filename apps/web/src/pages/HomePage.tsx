@@ -19,7 +19,6 @@ import {
   IconFiles,
   IconPlus,
   IconSparkles,
-  IconStack2,
   IconUser,
   type TablerIcon,
 } from '@tabler/icons-react';
@@ -28,46 +27,15 @@ import { Link } from 'react-router';
 import { useDocuments } from '../documents/api';
 import { documentsToReview } from '../documents/kinds';
 import { useMerits } from '../merits/api';
+import { usePreferences } from '../help/api';
 import { useProcedures } from '../procedures/api';
 import { ProcedureCard } from '../procedures/ProcedureCard';
 import { ProcedureKindBadge } from '../procedures/ProcedureKindBadge';
 import { useProfile } from '../profile/api';
 import { PROFILE_TAB_PARAMS } from '../profile/form';
 import { pendingByTab, profileCompleteness } from '../profile/missing';
-
-interface HomeStep {
-  to: string;
-  title: string;
-  description: string;
-  icon: TablerIcon;
-}
-
-const STEPS: HomeStep[] = [
-  {
-    to: '/perfil',
-    title: 'Completa tu perfil',
-    description: 'Tus datos rellenan todos los impresos. Se escriben una vez.',
-    icon: IconUser,
-  },
-  {
-    to: '/documentos',
-    title: 'Sube tus documentos',
-    description: 'DNI, títulos, vida laboral… Se reutilizan en todos los trámites.',
-    icon: IconFiles,
-  },
-  {
-    to: '/meritos',
-    title: 'Registra tus méritos',
-    description: 'Para las solicitudes de plaza, cada mérito con sus justificantes.',
-    icon: IconAward,
-  },
-  {
-    to: '/tramites',
-    title: 'Prepara un trámite',
-    description: 'Revisa y genera los ficheros listos para firmar y registrar en RedSara.',
-    icon: IconStack2,
-  },
-];
+import { welcomeSteps } from './welcome';
+import { WelcomeCard } from './WelcomeCard';
 
 export function HomePage() {
   const { data: procedures, isPending } = useProcedures();
@@ -79,7 +47,28 @@ export function HomePage() {
         Number(isProcedureLocked(a.status)) - Number(isProcedureLocked(b.status)) ||
         (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'),
     );
-  const isNew = !isPending && (procedures ?? []).length === 0;
+  const { data: documents, isPending: documentsPending } = useDocuments();
+  const { data: profile } = useProfile();
+  const { data: preferences, isPending: preferencesPending } = usePreferences();
+  // Sin trámites, la bienvenida sustituye al resumen hasta que se cierra.
+  const showWelcome = (procedures ?? []).length === 0 && !preferences?.welcomeDismissed;
+
+  if (isPending || documentsPending || preferencesPending) {
+    return (
+      <Stack gap="xl">
+        <Greeting />
+        <Skeleton h={240} />
+      </Stack>
+    );
+  }
+  if (showWelcome) {
+    return (
+      <Stack gap="xl">
+        <Greeting />
+        <WelcomeCard steps={welcomeSteps(documents ?? [], procedures ?? [], profile)} />
+      </Stack>
+    );
+  }
 
   return (
     <Stack gap="xl">
@@ -144,40 +133,6 @@ export function HomePage() {
           ))}
         </SimpleGrid>
       </Stack>
-
-      {isNew && (
-        <Stack gap="sm">
-          <Title order={3} fz="h4">
-            Cómo funciona
-          </Title>
-          <SimpleGrid cols={{ base: 1, sm: 2, xl: 4 }} component="ol" p={0} m={0}>
-            {STEPS.map(({ to, title, description, icon: Icon }, index) => (
-              <Paper
-                key={to}
-                component="li"
-                withBorder
-                p="lg"
-                style={{ listStyle: 'none', display: 'flex', flexDirection: 'column' }}
-              >
-                <Group gap="sm" wrap="nowrap" mb="sm">
-                  <ThemeIcon size={40} radius="md" variant="light" aria-hidden>
-                    <Icon size={24} stroke={1.75} />
-                  </ThemeIcon>
-                  <Text c="dimmed" fw={700} size="sm" tt="uppercase">
-                    Paso {index + 1}
-                  </Text>
-                </Group>
-                <Anchor component={Link} to={to} fw={700} fz="lg" mb={4}>
-                  {title}
-                </Anchor>
-                <Text c="dimmed" size="sm">
-                  {description}
-                </Text>
-              </Paper>
-            ))}
-          </SimpleGrid>
-        </Stack>
-      )}
     </Stack>
   );
 }

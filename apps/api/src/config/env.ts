@@ -11,6 +11,8 @@ export const envSchema = z.object({
   STORAGE_DIR: z.string().min(1).default('./data/storage'),
   /** Página de convocatorias PCI de la UEx de la que se leen las plazas. */
   UEX_PCI_URL: z.url().default(UEX_PCI_LISTING_URL),
+  /** Correo de soporte al que se avisará de cada mensaje de "¿Algo no funciona?" (opcional). */
+  SUPPORT_EMAIL: z.preprocess((value) => (value === '' ? undefined : value), z.email().optional()),
 });
 
 export type Env = z.infer<typeof envSchema>;

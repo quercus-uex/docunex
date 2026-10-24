@@ -1,5 +1,6 @@
 import {
   createProcedureSchema,
+  duplicateProcedureSchema,
   type PackageSummaryDto,
   type ProcedureDto,
   procedureMeritsSchema,
@@ -43,6 +44,17 @@ export class ProceduresController {
     body: z.output<typeof createProcedureSchema>,
   ): Promise<ProcedureDto> {
     return this.procedures.create(user.id, body.kind, body.positionId);
+  }
+
+  /** Reutiliza una solicitud PCI para otra convocatoria: devuelve el borrador nuevo. */
+  @Post(':id/duplicate')
+  duplicate(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(duplicateProcedureSchema))
+    body: z.output<typeof duplicateProcedureSchema>,
+  ): Promise<ProcedureDto> {
+    return this.procedures.duplicate(user.id, id, body.positionId);
   }
 
   @Get(':id')

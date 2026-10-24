@@ -22,17 +22,22 @@ import {
   IconArrowLeft,
   IconCheck,
   IconChevronDown,
+  IconCopy,
   IconDots,
   IconLock,
   IconTrash,
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { helpSectionForStep } from '../help/faq';
+import { StepHelpButton } from '../help/StepHelpButton';
 import { useProfile } from '../profile/api';
+import { AddToCalendarButton } from './AddToCalendarButton';
 import { useDeleteProcedure, useProcedure, useValidation } from './api';
 import { DeadlineControl } from './DeadlineControl';
 import { procedureSteps, type StepDef, type StepKey } from './kinds';
 import { ProcedureStatusBadge } from './ProcedureStatusBadge';
+import { ReuseProcedureModal } from './ReuseProcedureModal';
 
 /**
  * Asistente de un trámite (`/tramites/:id`): los pasos propios de su tipo y después revisar y
@@ -85,6 +90,7 @@ function Wizard({ procedure, registry }: { procedure: ProcedureDto; registry: bo
   );
   const [focus, setFocus] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [reusing, setReusing] = useState(false);
 
   const show = (index: number, nextFocus: string | null = null) => {
     setStep(Math.max(0, Math.min(last, index)));
@@ -118,24 +124,33 @@ function Wizard({ procedure, registry }: { procedure: ProcedureDto; registry: bo
           <Group gap="xs" mt={4}>
             <ProcedureStatusBadge status={procedure.status} />
             <DeadlineControl procedure={procedure} locked={locked} />
+            {!locked && <AddToCalendarButton procedure={procedure} />}
           </Group>
         </Stack>
-        <Menu position="bottom-end" withinPortal>
-          <Menu.Target>
-            <ActionIcon variant="subtle" color="gray" aria-label="Más acciones">
-              <IconDots size={20} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item
-              color="red"
-              leftSection={<IconTrash size={16} />}
-              onClick={() => setDeleting(true)}
-            >
-              Eliminar el trámite
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+        <Group gap={4} wrap="nowrap">
+          <StepHelpButton sectionId={helpSectionForStep(procedure.kind, current.key)} />
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <ActionIcon variant="subtle" color="gray" aria-label="Más acciones">
+                <IconDots size={20} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {procedure.kind === 'pci_application' && (
+                <Menu.Item leftSection={<IconCopy size={16} />} onClick={() => setReusing(true)}>
+                  Usar para otra convocatoria
+                </Menu.Item>
+              )}
+              <Menu.Item
+                color="red"
+                leftSection={<IconTrash size={16} />}
+                onClick={() => setDeleting(true)}
+              >
+                Eliminar el trámite
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
       </Group>
       {locked && (
         <Alert color="gray" variant="light" icon={<IconLock />}>
@@ -162,6 +177,11 @@ function Wizard({ procedure, registry }: { procedure: ProcedureDto; registry: bo
         procedure={procedure}
         opened={deleting}
         onClose={() => setDeleting(false)}
+      />
+      <ReuseProcedureModal
+        procedure={procedure}
+        opened={reusing}
+        onClose={() => setReusing(false)}
       />
     </Stack>
   );

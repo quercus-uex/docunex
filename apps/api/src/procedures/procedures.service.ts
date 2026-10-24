@@ -148,6 +148,67 @@ export class ProceduresService {
     return this.get(userId, id);
   }
 
+  /**
+   * Reutiliza una solicitud PCI para otra convocatoria: un borrador nuevo para `positionId` con la
+   * misma selección de méritos y los mismos documentos de requisitos. Lo propio de la convocatoria no
+   * se copia: la fecha es la de hoy, el plazo el de la plaza nueva y los textos de RedSara se proponen
+   * de nuevo. La solicitud original no cambia (puede estar registrada o cerrada).
+   */
+  async duplicate(userId: string, id: string, positionId: string): Promise<ProcedureDto> {
+    const source = await this.findOwned(userId, id);
+    if (source.kind !== 'pci_application') {
+      throw new BadRequestException(
+        'Solo se pueden reutilizar las solicitudes de plaza PCI para otra convocatoria',
+      );
+    }
+    const position = await this.positions.findOwned(userId, positionId);
+    const copyId = await this.dataSource.transaction(async (manager) => {
+      const copy = await manager.save(
+        manager.create(Procedure, {
+          userId,
+          kind: source.kind,
+          positionId,
+          status: 'draft' as const,
+          date: today(),
+          deadline: position.deadline,
+          ...defaultTexts(source.kind, position),
+          data: {},
+        }),
+      );
+      const merits = await manager.find(ProcedureMerit, {
+        where: { procedureId: id },
+        order: { position: 'ASC' },
+      });
+      if (merits.length > 0) {
+        await manager.insert(
+          ProcedureMerit,
+          merits.map((link) => ({
+            procedureId: copy.id,
+            meritId: link.meritId,
+            position: link.position,
+          })),
+        );
+      }
+      const documents = await manager.find(ProcedureDocument, {
+        where: { procedureId: id },
+        order: { slot: 'ASC', position: 'ASC' },
+      });
+      if (documents.length > 0) {
+        await manager.insert(
+          ProcedureDocument,
+          documents.map((link) => ({
+            procedureId: copy.id,
+            slot: link.slot,
+            documentId: link.documentId,
+            position: link.position,
+          })),
+        );
+      }
+      return copy.id;
+    });
+    return this.get(userId, copyId);
+  }
+
   async update(userId: string, id: string, input: UpdateProcedureInput): Promise<ProcedureDto> {
     const procedure = await this.findEditable(userId, id);
     if (input.positionId) await this.positions.findOwned(userId, input.positionId);

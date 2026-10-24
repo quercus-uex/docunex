@@ -1,10 +1,12 @@
 import { Document } from '../documents/document.entity.js';
+import { Feedback } from '../feedback/feedback.entity.js';
 import { PackageDocument } from '../generation/package-document.entity.js';
 import { PackageFile } from '../generation/package-file.entity.js';
 import { Package } from '../generation/package.entity.js';
 import { MeritDocument } from '../merits/merit-document.entity.js';
 import { Merit } from '../merits/merit.entity.js';
 import { Position } from '../positions/position.entity.js';
+import { UserPreferences } from '../preferences/user-preferences.entity.js';
 import { ProcedureDocument } from '../procedures/procedure-document.entity.js';
 import { ProcedureMerit } from '../procedures/procedure-merit.entity.js';
 import { Procedure } from '../procedures/procedure.entity.js';
@@ -31,4 +33,6 @@ export const entities = [
   PackageFile,
   PackageDocument,
   RegistryEntry,
+  Feedback,
+  UserPreferences,
 ];

@@ -1,5 +1,6 @@
 import type {
   CreateProcedureInput,
+  DuplicateProcedureInput,
   PackageDto,
   PackageSummaryDto,
   ProcedureDto,
@@ -44,6 +45,16 @@ export function useCreateProcedure() {
   return useMutation({
     mutationFn: (input: CreateProcedureInput) =>
       api<ProcedureDto>('/procedures', { method: 'POST', json: input }),
+    onSuccess: store,
+  });
+}
+
+/** Reutiliza una solicitud PCI para otra convocatoria: crea un borrador para la plaza nueva. */
+export function useDuplicateProcedure(id: string) {
+  const store = useStoreProcedure();
+  return useMutation({
+    mutationFn: (input: DuplicateProcedureInput) =>
+      api<ProcedureDto>(`/procedures/${id}/duplicate`, { method: 'POST', json: input }),
     onSuccess: store,
   });
 }

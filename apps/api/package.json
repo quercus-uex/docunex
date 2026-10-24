@@ -15,7 +15,8 @@
     "migration:generate": "nest build && typeorm -d dist/database/cli-data-source.js migration:generate",
     "migration:run": "nest build && typeorm -d dist/database/cli-data-source.js migration:run",
     "migration:revert": "nest build && typeorm -d dist/database/cli-data-source.js migration:revert",
-    "user:create": "nest build && node dist/cli/create-user.js"
+    "user:create": "nest build && node dist/cli/create-user.js",
+    "feedback:list": "nest build && node dist/cli/list-feedback.js"
   },
   "dependencies": {
     "@docunex/shared": "workspace:*",

@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router';
 import { RequireAuth } from './auth/RequireAuth';
 import { DocumentsPage } from './documents/DocumentsPage';
+import { HelpPage } from './help/HelpPage';
 import { AppLayout } from './layout/AppLayout';
 import { HomePage } from './pages/HomePage';
 import { LegacyRedirect } from './pages/LegacyRedirect';
@@ -33,6 +34,7 @@ export const router = createBrowserRouter([
       { path: 'tramites', element: <ProceduresPage /> },
       { path: 'tramites/:id', element: <ProcedurePage /> },
       { path: 'tramites/:id/registro', element: <ProcedurePage registry /> },
+      { path: 'ayuda', element: <HelpPage /> },
       // Direcciones antiguas, de cuando solo había solicitudes.
       { path: 'solicitudes', element: <Navigate to="/tramites" replace /> },
       { path: 'solicitudes/:id', element: <LegacyRedirect /> },

@@ -28,6 +28,7 @@ import { useLogout, useSession } from '../auth/session';
 import { useDocuments } from '../documents/api';
 import { documentsToReview } from '../documents/kinds';
 import { useSuggestionNotifications } from '../documents/useSuggestionNotifications';
+import { HelpMenu } from '../help/HelpMenu';
 
 /** Navegación agrupada: lo que se rellena una vez y se reutiliza, y los trámites. */
 const NAV_GROUPS = [
@@ -121,6 +122,7 @@ export function AppLayout() {
             </Group>
           </Group>
           <Group gap="md" wrap="nowrap">
+            <HelpMenu />
             <Text size="sm" c="dimmed" visibleFrom="sm">
               {user?.email}
             </Text>

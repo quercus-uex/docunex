@@ -20,6 +20,7 @@
     "db:up": "docker compose up -d --wait db",
     "db:down": "docker compose down",
     "user:create": "pnpm --filter @docunex/api user:create",
+    "feedback:list": "pnpm --filter @docunex/api feedback:list",
     "build:packages": "pnpm --filter \"@docunex/templates...\" build"
   },
   "devDependencies": {
