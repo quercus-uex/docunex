@@ -6,6 +6,7 @@ import { DataSource, MoreThan } from 'typeorm';
 import { z } from 'zod';
 import { Feedback } from '../feedback/feedback.entity.js';
 import { CliModule } from './cli.module.js';
+import { terminalSafe } from './terminal-text.js';
 
 const optionsSchema = z.object({
   limit: z.coerce.number().int().positive().max(500).default(20),
@@ -39,16 +40,19 @@ async function main() {
       console.log('No hay mensajes.');
       return;
     }
+    // Todo lo que escribe el usuario (o su navegador) se limpia antes de llevarlo a la terminal.
+    const field = (value: string | null | undefined) =>
+      value ? terminalSafe(value, { singleLine: true }) : '—';
     for (const row of rows.reverse()) {
       // El correo solo se muestra si el usuario aceptó que le respondan.
       const from = row.contactOk
-        ? `${row.user?.email} (acepta respuesta)`
+        ? `${field(row.user?.email)} (acepta respuesta)`
         : `usuario ${row.userId}`;
       console.log(`── ${dateFormat.format(row.createdAt)} · ${from}`);
-      console.log(`   Página: ${row.route ?? '—'} · Versión: ${row.appVersion ?? '—'}`);
-      console.log(`   Navegador: ${row.userAgent ?? '—'}`);
+      console.log(`   Página: ${field(row.route)} · Versión: ${field(row.appVersion)}`);
+      console.log(`   Navegador: ${field(row.userAgent)}`);
       console.log(
-        row.message
+        terminalSafe(row.message)
           .split('\n')
           .map((line) => `   ${line}`)
           .join('\n'),
