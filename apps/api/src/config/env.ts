@@ -28,14 +28,23 @@ export const envSchema = z.object({
   SUPPORT_EMAIL: z.preprocess((value) => (value === '' ? undefined : value), z.email().optional()),
 
   // --- Cuentas y acceso ---
-  /** Dirección pública de la web, para los enlaces de los correos y el inicio de sesión único. */
-  APP_URL: z
-    .url()
-    .default('http://localhost:5173')
-    .transform((url) => url.replace(/\/+$/, '')),
-  /** Servidor de correo (`smtp://usuario:clave@servidor:587`). Sin él, los correos solo se registran. */
+  /**
+   * Dirección pública de la web, para los enlaces de los correos y el inicio de sesión único.
+   * Obligatoria en producción; fuera de ella, `http://localhost:5173`.
+   */
+  APP_URL: optional(z.url().transform((url) => url.replace(/\/+$/, ''))),
+  /**
+   * Servidor de correo (`smtp://usuario:clave@servidor:587`). Sin él, los correos solo se registran.
+   * Obligatorio en producción salvo con `MAIL_DISABLED=true`.
+   */
   SMTP_URL: optional(z.string()),
-  MAIL_FROM: z.string().min(1).default('DocUNEx <no-responder@localhost>'),
+  /** Remitente de los correos. Obligatorio en producción. */
+  MAIL_FROM: optional(z.string().trim().min(1)),
+  /**
+   * Producción sin correo, a sabiendas: nadie podrá confirmar su cuenta ni recuperar la contraseña
+   * (solo se entra con la cuenta de la UEx o con usuarios creados con `pnpm user:create`).
+   */
+  MAIL_DISABLED: z.stringbool().default(false),
   /** Dominios exactos con los que se puede crear una cuenta, separados por comas. */
   ALLOWED_EMAIL_DOMAINS: z
     .string()
@@ -76,7 +85,34 @@ export const envSchema = z.object({
   WEB_DIST_DIR: z.string().min(1).optional(),
 });
 
-export type Env = Omit<z.infer<typeof envSchema>, 'COOKIE_SECURE'> & { COOKIE_SECURE: boolean };
+export type Env = Omit<z.infer<typeof envSchema>, 'COOKIE_SECURE' | 'APP_URL' | 'MAIL_FROM'> & {
+  COOKIE_SECURE: boolean;
+  APP_URL: string;
+  MAIL_FROM: string;
+};
+
+/** Lo que falta para arrancar en producción (en desarrollo y pruebas hay valores por defecto). */
+function missingInProduction(env: z.infer<typeof envSchema>): string[] {
+  const missing: string[] = [];
+  if (!env.STORAGE_ENCRYPTION_KEY)
+    missing.push('STORAGE_ENCRYPTION_KEY es obligatoria en producción');
+  if (!env.APP_URL) {
+    missing.push(
+      'APP_URL es obligatoria en producción (la dirección pública, p. ej. https://docunex.unex.es)',
+    );
+  }
+  if (!env.SMTP_URL && !env.MAIL_DISABLED) {
+    missing.push(
+      'SMTP_URL es obligatoria en producción: sin correo no se puede confirmar una cuenta ni recuperar la contraseña (si es a propósito, pon MAIL_DISABLED=true)',
+    );
+  }
+  if (!env.MAIL_FROM && !env.MAIL_DISABLED) {
+    missing.push(
+      'MAIL_FROM es obligatoria en producción (p. ej. "DocUNEx <no-responder@unex.es>")',
+    );
+  }
+  return missing;
+}
 
 export function validateEnv(raw: Record<string, unknown>): Env {
   const result = envSchema.safeParse(raw);
@@ -85,10 +121,14 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   }
   const env = result.data;
   const production = env.NODE_ENV === 'production';
-  if (production && !env.STORAGE_ENCRYPTION_KEY) {
-    throw new Error(
-      'Configuración no válida:\n✖ STORAGE_ENCRYPTION_KEY es obligatoria en producción',
-    );
+  const missing = production ? missingInProduction(env) : [];
+  if (missing.length > 0) {
+    throw new Error(`Configuración no válida:\n${missing.map((line) => `✖ ${line}`).join('\n')}`);
   }
-  return { ...env, COOKIE_SECURE: env.COOKIE_SECURE ?? production };
+  return {
+    ...env,
+    APP_URL: env.APP_URL ?? 'http://localhost:5173',
+    MAIL_FROM: env.MAIL_FROM ?? 'DocUNEx <no-responder@localhost>',
+    COOKIE_SECURE: env.COOKIE_SECURE ?? production,
+  };
 }

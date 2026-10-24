@@ -47,7 +47,7 @@ navegador ──HTTPS──▶ proxy inverso (nginx…) ──HTTP──▶ api 
 
 | Variable                          | Obligatoria       | Por defecto                    | Descripción                                                                                                                  |
 | --------------------------------- | ----------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                        | no                | `development` (`production` en la imagen) | En `production` exige `STORAGE_ENCRYPTION_KEY`, sirve la web y activa `COOKIE_SECURE`.                          |
+| `NODE_ENV`                        | no                | `development` (`production` en la imagen) | En `production` exige `STORAGE_ENCRYPTION_KEY`, `APP_URL`, `SMTP_URL` y `MAIL_FROM`, sirve la web y activa `COOKIE_SECURE`. |
 | `PORT`                            | no                | `3000`                         | Puerto HTTP (en el worker, solo para `/api/health`).                                                                         |
 | `DATABASE_URL`                    | sí                |                                | `postgres://usuario:contraseña@host:5432/docunex`.                                                                           |
 | `JWT_SECRET`                      | sí                |                                | Firma de las sesiones, mínimo 32 caracteres (`openssl rand -base64 48`). Cambiarlo cierra todas las sesiones.                |
@@ -62,6 +62,17 @@ navegador ──HTTPS──▶ proxy inverso (nginx…) ──HTTP──▶ api 
 | `DOCUMENT_CONCURRENCY`            | no                | `2`                            | Documentos que normaliza y analiza a la vez cada worker (y workers de Tesseract que mantiene; se cierran tras 1 min sin uso). |
 | `WEB_DIST_DIR`                    | no                | `apps/web/dist` en producción  | Aplicación web compilada que sirve la API.                                                                                   |
 | `UEX_PCI_URL`                     | no                | web de la UEx                  | Página de convocatorias PCI.                                                                                                 |
+| `APP_URL`                         | sí en producción  | `http://localhost:5173`        | Dirección pública de la web (`https://docunex.unex.es`): enlaces de los correos y vuelta del inicio de sesión único.         |
+| `SMTP_URL`                        | sí en producción  |                                | Servidor de correo, `smtp://usuario:clave@servidor:587` (o `smtps://…:465`). Ver «Correo y cuentas».                          |
+| `MAIL_FROM`                       | sí en producción  | `DocUNEx <no-responder@localhost>` | Remitente de los correos, p. ej. `"DocUNEx <no-responder@unex.es>"`.                                                     |
+| `MAIL_DISABLED`                   | no                | `false`                        | `true` para arrancar en producción sin `SMTP_URL` a sabiendas: nadie podrá crear cuenta con contraseña ni recuperarla.        |
+| `ALLOWED_EMAIL_DOMAINS`           | no                | `unex.es,alumnos.unex.es`      | Dominios exactos con los que se puede crear una cuenta (los subdominios hay que listarlos).                                  |
+| `PRIVACY_CONTACT`                 | no                |                                | Correo de contacto que muestra el aviso de privacidad.                                                                       |
+| `SUPPORT_EMAIL`                   | no                |                                | Correo que recibe un aviso de cada mensaje de «¿Algo no funciona?» (se leen también con `pnpm feedback:list`).              |
+| `OIDC_ISSUER`                     | no                |                                | Inicio de sesión único (OpenID Connect): emisor del proveedor de identidad. Se activa con `OIDC_ISSUER` y `OIDC_CLIENT_ID`.  |
+| `OIDC_CLIENT_ID`                  | no                |                                | Identificador del cliente registrado en el proveedor.                                                                        |
+| `OIDC_CLIENT_SECRET`              | no                |                                | Secreto del cliente (si el proveedor lo exige).                                                                              |
+| `OIDC_LABEL`                      | no                | `Entrar con tu cuenta de la UEx` | Texto del botón de inicio de sesión único.                                                                                 |
 
 Con `compose.prod.yml`, los secretos van en `.env.prod` (plantilla en `.env.prod.example`); `NODE_ENV`,
 `PORT`, `STORAGE_DIR`, `DATABASE_URL` y `PROCESS_ROLE` los pone el propio compose.
@@ -70,12 +81,38 @@ Con `compose.prod.yml`, los secretos van en `.env.prod` (plantilla en `.env.prod
 
 ```bash
 cp .env.prod.example .env.prod
-# Rellena POSTGRES_PASSWORD, JWT_SECRET y STORAGE_ENCRYPTION_KEY (y guarda la clave aparte, ver abajo).
+# Rellena POSTGRES_PASSWORD, JWT_SECRET, STORAGE_ENCRYPTION_KEY (y guarda la clave aparte, ver abajo),
+# APP_URL, SMTP_URL y MAIL_FROM (ver «Correo y cuentas»).
 docker compose -f compose.prod.yml --env-file .env.prod up -d --build --wait
 docker compose -f compose.prod.yml --env-file .env.prod ps   # db, api y worker "healthy"
 ```
 
 La API escucha en `127.0.0.1:${HTTP_PORT:-3000}`; publica esa dirección con el proxy inverso.
+
+### Correo y cuentas
+
+Cada persona crea su cuenta con su correo de la UEx (`ALLOWED_EMAIL_DOMAINS`) y una contraseña, y la
+confirma con el enlace que recibe por correo, escribiendo de nuevo esa contraseña. La recuperación de
+la contraseña también va por correo. Por eso, en producción la API no arranca sin:
+
+- **`APP_URL`**: la dirección pública con la que se entra (`https://docunex.unex.es`, sin barra final).
+  Los enlaces de los correos apuntan ahí.
+- **`SMTP_URL`**: el servidor de correo saliente de la UEx (pide al Servicio de Informática un buzón o
+  relé para aplicaciones, p. ej. `smtp://usuario:clave@smtp.unex.es:587`; con TLS directo,
+  `smtps://…:465`). Comprueba que los correos no acaban en spam (SPF/DKIM del dominio del remitente).
+- **`MAIL_FROM`**: el remitente, p. ej. `"DocUNEx <no-responder@unex.es>"`.
+
+Sin correo (`MAIL_DISABLED=true`) la API arranca, pero **nadie puede confirmar una cuenta nueva ni
+recuperar la contraseña**: solo se entra con el inicio de sesión único o con usuarios creados con
+`create-user` (abajo). Los correos que no se envían solo se anotan en el registro, sin sus enlaces.
+
+**Inicio de sesión único (opcional)**: con `OIDC_ISSUER` y `OIDC_CLIENT_ID` (y `OIDC_CLIENT_SECRET` si el
+proveedor lo exige) aparece el botón «Entrar con tu cuenta de la UEx». Registra en el proveedor de
+identidad la dirección de vuelta **`APP_URL/api/auth/oidc/callback`** (p. ej.
+`https://docunex.unex.es/api/auth/oidc/callback`). El proveedor debe dar un correo confirmado
+(`email_verified`) de un dominio permitido. Si ya había una cuenta con ese correo, se vincula la
+primera vez; si esa cuenta ya estaba vinculada a otra identidad del proveedor, no se cambia y se pide
+a la persona que escriba a soporte.
 
 ### Crear el primer usuario
 

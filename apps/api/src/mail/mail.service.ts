@@ -34,7 +34,7 @@ export class MailService implements OnModuleInit {
   onModuleInit(): void {
     if (!this.transport && this.env === 'production') {
       this.logger.warn(
-        'SMTP_URL no está configurado: no se enviarán los correos de confirmación ni de recuperación',
+        'Correo desactivado (MAIL_DISABLED=true): nadie podrá confirmar su cuenta ni recuperar la contraseña',
       );
     }
   }
