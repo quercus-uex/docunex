@@ -44,3 +44,20 @@ html {
 .skip-link:focus {
   transform: none;
 }
+
+/*
+ * Fondo del área de contenido ligeramente distinto del de las tarjetas (`Paper`), para que cada
+ * bloque se distinga sin necesidad de más bordes. El texto atenuado mantiene el contraste AA sobre
+ * ambos fondos.
+ */
+:root {
+  --app-main-bg: var(--mantine-color-gray-0);
+}
+
+:root[data-mantine-color-scheme='dark'] {
+  --app-main-bg: var(--mantine-color-dark-8);
+}
+
+.mantine-AppShell-main {
+  background-color: var(--app-main-bg);
+}

@@ -7,4 +7,9 @@ export abstract class StorageService {
   abstract stream(key: string): Promise<{ stream: Readable; size: number }>;
   /** No falla si la clave no existe. */
   abstract delete(key: string): Promise<void>;
+  /**
+   * Borra todos los ficheros del usuario (todo lo que hay bajo `{userId}/`), también los que no
+   * apuntan las tablas: los de trabajos a medias o fallidos y los temporales. No falla si no hay.
+   */
+  abstract deleteUserFiles(userId: string): Promise<void>;
 }

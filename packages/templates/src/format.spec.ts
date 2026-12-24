@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatNumber, fullName, parseEmphasis, sortableName } from './format.js';
+import {
+  formatAmount,
+  formatDate,
+  formatLongDate,
+  formatNumber,
+  longDateParts,
+  fullName,
+  parseEmphasis,
+  sortableName,
+} from './format.js';
 
 describe('formatos', () => {
   it('formatea fechas y números a la española', () => {
@@ -8,6 +17,20 @@ describe('formatos', () => {
     expect(formatNumber(8.125)).toBe('8,13');
     expect(formatNumber(1234)).toBe('1234');
     expect(formatNumber(null)).toBe('');
+  });
+
+  it('escribe las fechas con letra', () => {
+    expect(formatLongDate('2026-10-22')).toBe('22 de octubre de 2026');
+    expect(formatLongDate('1995-03-04')).toBe('4 de marzo de 1995');
+    expect(formatLongDate(null)).toBe('');
+    expect(longDateParts('2026-01-09')).toEqual({ day: '9', month: 'enero', year: '2026' });
+    expect(longDateParts('')).toBeNull();
+  });
+
+  it('formatea importes en euros', () => {
+    expect(formatAmount(1200)).toBe('1.200,00 €');
+    expect(formatAmount(850.5)).toBe('850,50 €');
+    expect(formatAmount(null)).toBe('');
   });
 
   it('compone el nombre', () => {

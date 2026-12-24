@@ -1,0 +1,72 @@
+# Despliegue de producción (ver docs/despliegue.md):
+#   cp .env.prod.example .env.prod   # y rellena los secretos
+#   docker compose -f compose.prod.yml --env-file .env.prod up -d --build
+#
+# - db:     PostgreSQL 18 (sin puertos publicados).
+# - api:    HTTP (API + aplicación web) en 127.0.0.1:${HTTP_PORT:-3000}, para un proxy inverso con HTTPS.
+#           Solo encola los trabajos; aplica las migraciones al arrancar.
+# - worker: OCR, normalización de documentos y generación de expedientes. Escala con
+#           `--scale worker=N`; avisa del progreso a la API por LISTEN/NOTIFY de PostgreSQL.
+name: docunex-prod
+
+x-app: &app
+  image: docunex:${DOCUNEX_VERSION:-latest}
+  build: .
+  restart: unless-stopped
+  init: true
+  env_file: .env.prod
+  environment: &app-env
+    NODE_ENV: production
+    PORT: 3000
+    STORAGE_DIR: /data/storage
+    DATABASE_URL: postgres://docunex:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD}@db:5432/docunex
+  volumes:
+    - storage:/data/storage
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: docunex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD}
+      POSTGRES_DB: docunex
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U docunex -d docunex']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      PROCESS_ROLE: api
+    ports:
+      - '127.0.0.1:${HTTP_PORT:-3000}:3000'
+
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      PROCESS_ROLE: worker
+    # El worker no aplica migraciones: arranca cuando la API ya las ha aplicado.
+    depends_on:
+      api:
+        condition: service_healthy
+    # Cada generación puede ocupar varios cientos de MB (ver GENERATION_CONCURRENCY).
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    # Más tiempo para terminar el trabajo en curso al pararlo.
+    stop_grace_period: 2m
+
+volumes:
+  db-data:
+  storage:

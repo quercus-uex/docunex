@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applicationStatusSchema, registryEntryInputSchema } from './registry.js';
+import { procedureStatusSchema, registryEntryInputSchema } from './registry.js';
 
 describe('registryEntryInputSchema', () => {
   it('acepta el nº de registro con fecha y hora ISO', () => {
@@ -21,9 +21,9 @@ describe('registryEntryInputSchema', () => {
   });
 });
 
-describe('applicationStatusSchema', () => {
-  it('solo deja pasar a registrada o cerrada', () => {
-    expect(applicationStatusSchema.safeParse({ status: 'closed' }).success).toBe(true);
-    expect(applicationStatusSchema.safeParse({ status: 'draft' }).success).toBe(false);
+describe('procedureStatusSchema', () => {
+  it('solo deja pasar a registrado o cerrado', () => {
+    expect(procedureStatusSchema.safeParse({ status: 'closed' }).success).toBe(true);
+    expect(procedureStatusSchema.safeParse({ status: 'draft' }).success).toBe(false);
   });
 });

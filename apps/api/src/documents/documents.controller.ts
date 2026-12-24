@@ -64,7 +64,7 @@ export class DocumentsController {
     body: z.output<typeof uploadDocumentsBodySchema>,
   ): Promise<UploadResult[]> {
     if (!files?.length) throw new BadRequestException('No se ha enviado ningún fichero');
-    return this.documents.upload(user.id, files, body.kind);
+    return this.documents.upload(user.id, files, body);
   }
 
   @Get(':id')
@@ -90,6 +90,15 @@ export class DocumentsController {
     @Body(new ZodValidationPipe(updateDocumentSchema)) body: UpdateDocumentInput,
   ): Promise<DocumentDto> {
     return this.documents.update(user.id, id, body);
+  }
+
+  @Post(':id/suggestion/dismiss')
+  @HttpCode(200)
+  dismissSuggestion(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<DocumentDto> {
+    return this.documents.dismissSuggestion(user.id, id);
   }
 
   @Delete(':id')

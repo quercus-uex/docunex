@@ -83,7 +83,7 @@ export class UexPositionsService {
       userId,
       code: In(created.map(({ code }) => code)),
     });
-    return saved.map((position) => toPositionDto(position, 0));
+    return saved.map((position) => toPositionDto(position, []));
   }
 
   /**

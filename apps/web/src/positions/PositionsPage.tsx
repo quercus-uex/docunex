@@ -1,4 +1,4 @@
-import type { PositionDto } from '@docunex/shared';
+import { PROCEDURE_KIND_INFO, PROCEDURE_KINDS, type PositionDto } from '@docunex/shared';
 import {
   ActionIcon,
   Alert,
@@ -7,17 +7,28 @@ import {
   Center,
   Group,
   Loader,
+  Menu,
   Modal,
+  Paper,
+  SimpleGrid,
   Stack,
-  Table,
   Text,
   Title,
   Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconEdit, IconPlus, IconRefresh, IconTrash, IconWorldSearch } from '@tabler/icons-react';
+import {
+  IconDots,
+  IconEdit,
+  IconPlus,
+  IconRefresh,
+  IconStack2,
+  IconTrash,
+  IconWorldSearch,
+} from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { ProcedureStatusBadge } from '../procedures/ProcedureStatusBadge';
 import { formatIsoDate } from '../utils/format';
 import { useDeletePosition, usePositions, useSyncUexPositions } from './api';
 import { PositionFormModal } from './PositionFormModal';
@@ -80,7 +91,7 @@ export function PositionsPage() {
           {positions && positions.length > 0 && (
             <Tooltip label="Consulta en la web de la UEx en qué fase está cada plaza">
               <Button
-                variant="default"
+                variant="subtle"
                 leftSection={<IconRefresh size={16} />}
                 loading={sync.isPending}
                 onClick={() => syncStatuses(false)}
@@ -90,21 +101,20 @@ export function PositionsPage() {
             </Tooltip>
           )}
           <Button
-            variant="light"
-            leftSection={<IconWorldSearch size={16} />}
-            onClick={() => setBrowsing(true)}
+            variant="default"
+            leftSection={<IconPlus size={16} />}
+            onClick={() => setEditing(null)}
           >
-            Buscar en la UEx
+            Añadir a mano
           </Button>
-          <Button leftSection={<IconPlus size={16} />} onClick={() => setEditing(null)}>
-            Nueva plaza
+          <Button leftSection={<IconWorldSearch size={16} />} onClick={() => setBrowsing(true)}>
+            Buscar en la UEx
           </Button>
         </Group>
       </Group>
-      <Text c="dimmed">
-        Plazas PCI a las que te presentas. El código y la fecha de resolución van en el Anexo III.
-        Con «Buscar en la UEx» puedes añadirlas desde la web de convocatorias de la universidad y
-        seguir en qué fase están.
+      <Text c="dimmed" maw={760}>
+        Las plazas PCI a las que te presentas. Búscalas en la web de convocatorias de la UEx para
+        traer sus datos y seguir en qué fase están; desde cada plaza puedes empezar sus trámites.
       </Text>
       {error && (
         <Alert color="red" title="No se pudieron cargar las plazas">
@@ -116,98 +126,22 @@ export function PositionsPage() {
           <Loader />
         </Center>
       ) : positions && positions.length > 0 ? (
-        <Table.ScrollContainer minWidth={640}>
-          <Table highlightOnHover verticalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Código</Table.Th>
-                <Table.Th>Estado</Table.Th>
-                <Table.Th>Denominación</Table.Th>
-                <Table.Th>Resolución</Table.Th>
-                <Table.Th>Fin del plazo</Table.Th>
-                <Table.Th>Solicitudes</Table.Th>
-                <Table.Th w={80} />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {positions.map((position) => (
-                <Table.Tr key={position.id}>
-                  <Table.Td fw={600}>{position.code}</Table.Td>
-                  <Table.Td>
-                    {position.uexStatus ? (
-                      <Tooltip
-                        multiline
-                        maw={320}
-                        disabled={!position.uexStatus.observations}
-                        label={position.uexStatus.observations}
-                      >
-                        <span>
-                          <PositionStageBadge
-                            stage={position.uexStatus.stage}
-                            documents={position.uexStatus.documents}
-                          />
-                        </span>
-                      </Tooltip>
-                    ) : (
-                      <Text size="sm" c="dimmed">
-                        —
-                      </Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    {position.title ?? position.department}
-                    {[position.title && position.department, position.area, position.center]
-                      .filter(Boolean)
-                      .map((detail) => (
-                        <Text key={detail as string} size="xs" c="dimmed">
-                          {detail}
-                        </Text>
-                      ))}
-                  </Table.Td>
-                  <Table.Td>
-                    {position.resolutionDate ? (
-                      formatIsoDate(position.resolutionDate)
-                    ) : (
-                      <Text size="sm" c="red">
-                        Falta
-                      </Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>{formatIsoDate(position.deadline)}</Table.Td>
-                  <Table.Td>
-                    {position.applications > 0 ? (
-                      <Anchor component={Link} to="/solicitudes" size="sm">
-                        {position.applications}
-                      </Anchor>
-                    ) : (
-                      '—'
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group gap={2} wrap="nowrap">
-                      <ActionIcon
-                        variant="subtle"
-                        color="gray"
-                        aria-label={`Editar la plaza ${position.code}`}
-                        onClick={() => setEditing(position)}
-                      >
-                        <IconEdit size={18} />
-                      </ActionIcon>
-                      <ActionIcon
-                        variant="subtle"
-                        color="red"
-                        aria-label={`Eliminar la plaza ${position.code}`}
-                        onClick={() => setDeleting(position)}
-                      >
-                        <IconTrash size={18} />
-                      </ActionIcon>
-                    </Group>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+        <SimpleGrid
+          cols={{ base: 1, lg: 2 }}
+          component="ul"
+          p={0}
+          m={0}
+          style={{ listStyle: 'none' }}
+        >
+          {positions.map((position) => (
+            <PositionCard
+              key={position.id}
+              position={position}
+              onEdit={() => setEditing(position)}
+              onDelete={() => setDeleting(position)}
+            />
+          ))}
+        </SimpleGrid>
       ) : (
         <Text c="dimmed" py="lg">
           Todavía no has añadido ninguna plaza. Búscalas en la web de la UEx o añádelas a mano.
@@ -220,6 +154,140 @@ export function PositionsPage() {
   );
 }
 
+function PositionCard({
+  position,
+  onEdit,
+  onDelete,
+}: {
+  position: PositionDto;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const details = [position.title && position.department, position.area, position.center].filter(
+    (detail): detail is string => Boolean(detail),
+  );
+  return (
+    <Paper component="li" withBorder p="md" style={{ display: 'flex', flexDirection: 'column' }}>
+      <Group justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
+        <Stack gap={4} style={{ minWidth: 0 }}>
+          <Group gap="xs">
+            <Text fw={700} fz="lg">
+              {position.code}
+            </Text>
+            {position.uexStatus && (
+              <Tooltip
+                multiline
+                maw={320}
+                disabled={!position.uexStatus.observations}
+                label={position.uexStatus.observations}
+              >
+                <span>
+                  <PositionStageBadge
+                    stage={position.uexStatus.stage}
+                    documents={position.uexStatus.documents}
+                  />
+                </span>
+              </Tooltip>
+            )}
+          </Group>
+          {(position.title ?? position.department) && (
+            <Text style={{ overflowWrap: 'anywhere' }}>
+              {position.title ?? position.department}
+            </Text>
+          )}
+          {details.length > 0 && (
+            <Text size="sm" c="dimmed">
+              {details.join(' · ')}
+            </Text>
+          )}
+        </Stack>
+        <Menu position="bottom-end" withinPortal>
+          <Menu.Target>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              aria-label={`Acciones de la plaza ${position.code}`}
+            >
+              <IconDots size={18} />
+            </ActionIcon>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item leftSection={<IconEdit size={16} />} onClick={onEdit}>
+              Editar
+            </Menu.Item>
+            <Menu.Item color="red" leftSection={<IconTrash size={16} />} onClick={onDelete}>
+              Eliminar
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      </Group>
+
+      <Group gap="lg" mt="sm">
+        <div>
+          <Text size="xs" c="dimmed">
+            Resolución
+          </Text>
+          {position.resolutionDate ? (
+            <Text size="sm">{formatIsoDate(position.resolutionDate)}</Text>
+          ) : (
+            <Anchor component="button" type="button" size="sm" c="red" onClick={onEdit}>
+              Falta: añádela
+            </Anchor>
+          )}
+        </div>
+        {position.deadline && (
+          <div>
+            <Text size="xs" c="dimmed">
+              Fin del plazo
+            </Text>
+            <Text size="sm">{formatIsoDate(position.deadline)}</Text>
+          </div>
+        )}
+      </Group>
+
+      <Group
+        gap="xs"
+        justify="space-between"
+        style={{ marginTop: 'auto', paddingTop: 'var(--mantine-spacing-sm)' }}
+      >
+        <Group gap="xs">
+          {position.procedures.map((procedure) => (
+            <Group key={procedure.id} gap={6} wrap="nowrap">
+              <Anchor component={Link} to={`/tramites/${procedure.id}`} size="sm">
+                {PROCEDURE_KIND_INFO[procedure.kind].shortLabel}
+              </Anchor>
+              <ProcedureStatusBadge status={procedure.status} />
+            </Group>
+          ))}
+        </Group>
+        <Menu position="bottom-end" withinPortal>
+          <Menu.Target>
+            <Button
+              variant="light"
+              size="sm"
+              leftSection={<IconStack2 size={16} />}
+              aria-label={`Nuevo trámite de la plaza ${position.code}`}
+            >
+              Nuevo trámite
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {PROCEDURE_KINDS.map((kind) => (
+              <Menu.Item
+                key={kind}
+                component={Link}
+                to={`/tramites?nuevo=${kind}&plaza=${position.id}`}
+              >
+                {PROCEDURE_KIND_INFO[kind].label}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      </Group>
+    </Paper>
+  );
+}
+
 function DeletePositionModal({
   position,
   onClose,
@@ -228,13 +296,13 @@ function DeletePositionModal({
   onClose: () => void;
 }) {
   const remove = useDeletePosition();
-  const inUse = (position?.applications ?? 0) > 0;
+  const inUse = (position?.procedures.length ?? 0) > 0;
   return (
     <Modal opened={position !== null} onClose={onClose} title="Eliminar plaza">
       <Stack>
         {inUse ? (
           <Alert color="yellow" variant="light">
-            La plaza {position?.code} tiene solicitudes. Elimínalas antes de eliminar la plaza.
+            La plaza {position?.code} tiene trámites. Elimínalos antes de eliminar la plaza.
           </Alert>
         ) : (
           <Text>¿Seguro que quieres eliminar la plaza {position?.code}?</Text>

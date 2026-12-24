@@ -6,6 +6,8 @@ allowBuilds:
   argon2: false
   # tsx (vista previa de las plantillas) funciona sin el script de instalación de esbuild.
   esbuild: false
+  # tesseract.js solo muestra un mensaje de OpenCollective al instalarse.
+  tesseract.js: false
 minimumReleaseAgeExclude:
   - '@nestjs/cli@12.0.8'
   - '@nestjs/common@12.1.1'

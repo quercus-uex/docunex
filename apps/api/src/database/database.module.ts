@@ -10,8 +10,9 @@ import { createDataSourceOptions } from './data-source.js';
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
         ...createDataSourceOptions(config.get('DATABASE_URL', { infer: true })),
-        // Herramienta personal: las migraciones pendientes se aplican al arrancar.
-        migrationsRun: true,
+        // Las migraciones pendientes se aplican al arrancar, salvo en los procesos worker: así no hay
+        // dos procesos aplicándolas a la vez (en producción, el worker arranca después de la API).
+        migrationsRun: config.get('PROCESS_ROLE', { infer: true }) !== 'worker',
       }),
     }),
   ],

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoDateSchema, nullableFormat, nullableText } from './common.js';
+import type { ProcedureKind, ProcedureStatus } from './procedures.js';
 import type { PositionUexStatus } from './uex-positions.js';
 
 /** Identificador de una plaza PCI: `IN` + 6 dígitos. */
@@ -28,10 +29,18 @@ export const positionInputSchema = z.object({
 export type PositionInput = z.input<typeof positionInputSchema>;
 export type PositionData = z.output<typeof positionInputSchema>;
 
+/** Resumen de un trámite en la ficha de su plaza. */
+export interface PositionProcedureDto {
+  id: string;
+  kind: ProcedureKind;
+  status: ProcedureStatus;
+  deadline: string | null;
+}
+
 export interface PositionDto extends PositionData {
   id: string;
-  /** Solicitudes hechas para esta plaza. */
-  applications: number;
+  /** Trámites de esta plaza, del más antiguo al más reciente. */
+  procedures: PositionProcedureDto[];
   /** Última consulta a la web de la UEx; `null` si la plaza no se ha encontrado nunca allí. */
   uexStatus: PositionUexStatus | null;
   createdAt: string;

@@ -1,7 +1,6 @@
 import { type BaremoSectionScore, formatPoints, type ScoreSummary } from '@docunex/shared';
 import {
   Alert,
-  Anchor,
   Badge,
   Box,
   Button,
@@ -124,12 +123,7 @@ export function ScoreSummaryCard({
         </Collapse>
 
         <Text size="xs" c="dimmed">
-          Fuente:{' '}
-          <Anchor href={baremo.source.url} target="_blank" rel="noreferrer" size="xs">
-            {baremo.source.title}
-          </Anchor>{' '}
-          ({baremo.source.reference.split(':')[0]}). Es una estimación: la puntuación la fija la
-          comisión.
+          Es una estimación según el baremo de la UEx: la puntuación la fija la comisión.
         </Text>
       </Stack>
       <BaremoModal baremo={baremo} opened={showBaremo} onClose={() => setShowBaremo(false)} />

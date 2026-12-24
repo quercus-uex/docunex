@@ -8,11 +8,53 @@ export function formatDate(iso: string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+const MONTHS = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+/** Partes de una fecha escrita con letra: `2026-10-02` → `{ day: '2', month: 'octubre', year: '2026' }`. */
+export function longDateParts(
+  iso: string | null | undefined,
+): { day: string; month: string; year: string } | null {
+  const match = iso ? /^(\d{4})-(\d{2})-(\d{2})/.exec(iso) : null;
+  if (!match) return null;
+  const [, year, month, day] = match as unknown as [string, string, string, string];
+  return { day: String(Number(day)), month: MONTHS[Number(month) - 1] ?? '', year };
+}
+
+/** `2026-10-22` → `22 de octubre de 2026`. */
+export function formatLongDate(iso: string | null | undefined): string {
+  const parts = longDateParts(iso);
+  return parts ? `${parts.day} de ${parts.month} de ${parts.year}` : '';
+}
+
 const numberFormat = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 
 /** Número con coma decimal: `8.5` → `8,5`. */
 export function formatNumber(value: number | null | undefined): string {
   return value === null || value === undefined ? '' : numberFormat.format(value);
+}
+
+const amountFormat = new Intl.NumberFormat('es-ES', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: 'always',
+});
+
+/** Importe en euros: `1200` → `1.200,00 €`. */
+export function formatAmount(value: number | null | undefined): string {
+  return value === null || value === undefined ? '' : `${amountFormat.format(value)} €`;
 }
 
 /** "Nombre Apellidos". */

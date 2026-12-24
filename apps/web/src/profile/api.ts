@@ -12,6 +12,10 @@ export function useUpdateProfile() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ProfileData) => api<ProfileDto>('/profile', { method: 'PUT', json: input }),
-    onSuccess: (profile) => queryClient.setQueryData(profileKey, profile),
+    onSuccess: (profile) => {
+      queryClient.setQueryData(profileKey, profile);
+      // Las comprobaciones de los trámites dependen del perfil.
+      void queryClient.invalidateQueries({ queryKey: ['validation'] });
+    },
   });
 }

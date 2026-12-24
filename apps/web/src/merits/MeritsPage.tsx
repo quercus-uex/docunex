@@ -16,6 +16,7 @@ import {
   Center,
   Group,
   Loader,
+  Menu,
   Paper,
   Stack,
   Text,
@@ -23,9 +24,17 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { IconEdit, IconEye, IconPlus, IconSearch, IconTrash } from '@tabler/icons-react';
-import { lazy, useState } from 'react';
-import { Link } from 'react-router';
+import {
+  IconChevronDown,
+  IconEdit,
+  IconEye,
+  IconFileImport,
+  IconPlus,
+  IconSearch,
+  IconTrash,
+} from '@tabler/icons-react';
+import { lazy, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { PreviewDrawer } from '../previews/PreviewDrawer';
 import { useProfile } from '../profile/api';
 import { MeritScoreBadge } from '../scoring/MeritScoreBadge';
@@ -33,6 +42,8 @@ import { ScoreSummaryCard } from '../scoring/ScoreSummaryCard';
 import { useMeritScore } from '../scoring/useMeritScore';
 import { useMerits } from './api';
 import { DeleteMeritModal } from './DeleteMeritModal';
+import { CvnImportModal } from './import/CvnImportModal';
+import { usePendingImport } from './import/importSession';
 import { MeritTypePicker } from './MeritTypePicker';
 
 const CvPreview = lazy(() => import('../previews/CvPreview'));
@@ -51,6 +62,19 @@ export function MeritsPage() {
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState<MeritDto | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Al volver de completar un mérito del CVN se reabre la lista de los que faltan.
+  const resumeImport = (location.state as { resumeImport?: boolean } | null)?.resumeImport === true;
+  const [importing, setImporting] = useState(resumeImport);
+  const pendingImport = usePendingImport();
+  const pendingCount = pendingImport
+    ? pendingImport.proposals.length - pendingImport.done.length
+    : 0;
+
+  useEffect(() => {
+    if (resumeImport) void navigate('.', { replace: true, state: null });
+  }, [resumeImport, navigate]);
   const { data: profile } = useProfile();
   const score = useMeritScore(merits);
 
@@ -65,24 +89,67 @@ export function MeritsPage() {
     <Stack>
       <Group justify="space-between" align="flex-end">
         <Title order={2}>Méritos</Title>
-        <Group>
-          <Button
-            variant="default"
-            leftSection={<IconEye size={16} />}
-            disabled={!merits || merits.length === 0}
-            onClick={() => setPreviewing(true)}
-          >
-            Vista previa del CV
-          </Button>
-          <Button leftSection={<IconPlus size={16} />} onClick={() => setPicking(true)}>
-            Añadir mérito
-          </Button>
+        <Group gap="sm">
+          {merits && merits.length > 0 && (
+            <Button
+              variant="default"
+              leftSection={<IconEye size={16} />}
+              onClick={() => setPreviewing(true)}
+            >
+              Vista previa del CV
+            </Button>
+          )}
+          {/* Importar del CVN es otra forma de añadir: va en el mismo botón para no recargar la cabecera. */}
+          <Group gap={1} wrap="nowrap">
+            <Button
+              leftSection={<IconPlus size={16} />}
+              onClick={() => setPicking(true)}
+              style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
+            >
+              Añadir mérito
+            </Button>
+            <Menu position="bottom-end" withinPortal>
+              <Menu.Target>
+                <ActionIcon
+                  variant="filled"
+                  size="input-md"
+                  aria-label="Más formas de añadir méritos"
+                  style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
+                >
+                  <IconChevronDown size={18} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  leftSection={<IconFileImport size={16} />}
+                  onClick={() => setImporting(true)}
+                >
+                  Importar desde el CVN
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Group>
         </Group>
       </Group>
       <Text c="dimmed">
         Registra cada mérito una sola vez con sus justificantes. Se ordenan según los apartados del
         currículum normalizado; en cada solicitud podrás elegir cuáles incluir.
       </Text>
+
+      {pendingCount > 0 && !importing && (
+        <Alert color="blue" variant="light">
+          <Group justify="space-between">
+            <Text size="sm">
+              {pendingCount === 1
+                ? 'Te queda 1 mérito del CVN por completar.'
+                : `Te quedan ${pendingCount} méritos del CVN por completar.`}
+            </Text>
+            <Button size="xs" variant="light" onClick={() => setImporting(true)}>
+              Continuar
+            </Button>
+          </Group>
+        </Alert>
+      )}
 
       {score && merits && merits.length > 0 && (
         <ScoreSummaryCard
@@ -113,16 +180,17 @@ export function MeritsPage() {
         </Center>
       ) : visible.length > 0 ? (
         <SectionTree merits={visible} score={score} onDelete={setDeleting} />
-      ) : (
+      ) : merits && merits.length > 0 ? (
         <Text c="dimmed" py="lg">
-          {merits && merits.length > 0
-            ? 'Ningún mérito coincide con la búsqueda.'
-            : 'Todavía no has registrado méritos.'}
+          Ningún mérito coincide con la búsqueda.
         </Text>
+      ) : (
+        <EmptyState onImport={() => setImporting(true)} onAdd={() => setPicking(true)} />
       )}
 
       <MeritTypePicker opened={picking} onClose={() => setPicking(false)} />
       <DeleteMeritModal merit={deleting} onClose={() => setDeleting(null)} />
+      <CvnImportModal opened={importing} onClose={() => setImporting(false)} />
       <PreviewDrawer
         opened={previewing}
         onClose={() => setPreviewing(false)}
@@ -131,6 +199,30 @@ export function MeritsPage() {
         <CvPreview merits={merits ?? []} profile={profile} />
       </PreviewDrawer>
     </Stack>
+  );
+}
+
+/** Sin méritos todavía: lo más rápido es traerlos del CVN. */
+function EmptyState({ onImport, onAdd }: { onImport: () => void; onAdd: () => void }) {
+  return (
+    <Paper withBorder p="xl">
+      <Stack align="center" gap="sm" ta="center">
+        <IconFileImport size={40} stroke={1.5} aria-hidden />
+        <Title order={3}>Todavía no has registrado méritos</Title>
+        <Text c="dimmed" maw={520}>
+          Si tienes tu currículum normalizado (CVN) de la FECYT, súbelo y te propondremos tus
+          publicaciones, proyectos y demás méritos de una vez.
+        </Text>
+        <Group>
+          <Button leftSection={<IconFileImport size={16} />} onClick={onImport}>
+            Importar desde el CVN
+          </Button>
+          <Button variant="subtle" onClick={onAdd}>
+            Añadirlos uno a uno
+          </Button>
+        </Group>
+      </Stack>
+    </Paper>
   );
 }
 
